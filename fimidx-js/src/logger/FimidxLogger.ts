@@ -228,11 +228,11 @@ export class FimidxLogger {
     } catch (error) {
       // Log to console if configured
       if (this.consoleLogOnError) {
-        console.error(
-          'FimidxLogger: Failed to send logs after max retries:',
-          error,
-        );
-        console.log('FimidxLogger: Logs that failed to send:', logs);
+        console.log('FimidxLogger: Failed to send logs after max retries');
+        console.error(error);
+        for (const log of logs) {
+          console.log(JSON.stringify(serializeForLog(log)));
+        }
       }
     }
   };

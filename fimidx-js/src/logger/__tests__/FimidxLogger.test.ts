@@ -400,19 +400,29 @@ describe('FimidxLogger', () => {
         new Error('Network error'),
       );
 
-      logger.log({level: 'info', message: 'test'});
+      logger.logList([
+        {level: 'info', message: 'test'},
+        {level: 'warn', message: 'second'},
+      ]);
 
       // Fast-forward time to trigger flush
       vi.advanceTimersByTime(1000);
       await vi.runAllTimersAsync();
 
-      expect(consoleErrorSpy).toHaveBeenCalledWith(
-        'FimidxLogger: Failed to send logs after max retries:',
-        expect.any(Error),
+      expect(consoleLogSpy).toHaveBeenCalledWith(
+        'FimidxLogger: Failed to send logs after max retries',
+      );
+      expect(consoleErrorSpy).toHaveBeenCalledTimes(1);
+      expect(consoleErrorSpy.mock.calls[0][0]).toMatchObject({
+        name: 'Error',
+        message: 'Network error',
+      });
+      expect(consoleLogSpy).toHaveBeenCalledTimes(3);
+      expect(consoleLogSpy).toHaveBeenCalledWith(
+        JSON.stringify({level: 'info', message: 'test'}),
       );
       expect(consoleLogSpy).toHaveBeenCalledWith(
-        'FimidxLogger: Logs that failed to send:',
-        [{level: 'info', message: 'test'}],
+        JSON.stringify({level: 'warn', message: 'second'}),
       );
 
       consoleErrorSpy.mockRestore();

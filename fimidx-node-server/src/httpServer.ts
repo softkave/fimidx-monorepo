@@ -2,6 +2,7 @@ import type {Server} from 'node:http';
 import express from 'express';
 import {addCallbackEndpoint} from './httpEndpoints/cbs/addCallbackEndpoint.js';
 import {deleteCallbacksEndpoint} from './httpEndpoints/cbs/deleteCallbacksEndpoint.js';
+import {updateCallbackEndpoint} from './httpEndpoints/cbs/updateCallbackEndpoint.js';
 import {cleanupDeletedObjsEndpoint} from './httpEndpoints/internalCbs/cleanupDeletedObjsEndpoint.js';
 import {indexObjsEndpoint} from './httpEndpoints/internalCbs/indexObjsEndpoint.js';
 import {purgeSourceMapCacheEndpoint} from './httpEndpoints/internalCbs/purgeSourceMapCacheEndpoint.js';
@@ -33,6 +34,7 @@ export function startHttpServer(params: {
 
   app.post('/cb/addCallback', wrapAsync(addCallbackEndpoint));
   app.post('/cb/deleteCallbacks', wrapAsync(deleteCallbacksEndpoint));
+  app.post('/cb/updateCallback', wrapAsync(updateCallbackEndpoint));
 
   app.post('/objs/indexObjs', wrapAsync(indexObjsEndpoint));
   app.post('/objs/cleanupDeletedObjs', wrapAsync(cleanupDeletedObjsEndpoint));

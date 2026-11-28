@@ -8,6 +8,7 @@ import type {
 import { kObjTags } from "../../definitions/obj.js";
 import type { IObjStorage } from "../../storage/types.js";
 import { setManyObjs } from "../obj/setObjs.js";
+import { generateCallbackSigningSecret } from "./callbackSignature.js";
 import { objToCallback } from "./objToCallback.js";
 
 export async function addCallback(params: {
@@ -38,6 +39,7 @@ export async function addCallback(params: {
   const objRecord: ICallbackObjRecord = {
     idempotencyKey,
     timeout: timeout ? new Date(timeout) : null,
+    requestTimeoutMs: args.requestTimeoutMs ?? 30_000,
     intervalFrom: intervalFrom ? new Date(intervalFrom) : null,
     intervalMs: intervalMs || null,
     lastErrorAt: null,
@@ -49,6 +51,10 @@ export async function addCallback(params: {
     url,
     name,
     description,
+    signingSecret: generateCallbackSigningSecret(),
+    executionCount: 0,
+    successCount: 0,
+    errorCount: 0,
   };
 
   const { failedItems, newObjs, ignoredItems } = await setManyObjs({
@@ -119,5 +125,8 @@ export async function addCallback(params: {
     callback.objRecord.intervalFrom = new Date(callback.objRecord.intervalFrom);
   }
 
-  return objToCallback(callback);
+  return {
+    ...objToCallback(callback),
+    signingSecret: callback.objRecord.signingSecret,
+  };
 }

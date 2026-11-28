@@ -1,5 +1,5 @@
 import { cn } from "@/src/lib/utils";
-import { CornerUpRightIcon } from "lucide-react";
+import { SquareArrowUpRightIcon } from "lucide-react";
 import Link from "next/link";
 
 export function WebResourceItem(props: {
@@ -24,7 +24,7 @@ export function WebResourceItem(props: {
       </div>
       <h3 className="text-md font-semibold flex items-center gap-2">
         <span>{props.title}</span>
-        <CornerUpRightIcon className="w-3 h-3 text-muted-foreground" />
+        <SquareArrowUpRightIcon className="w-3 h-3 text-muted-foreground" />
       </h3>
       <p className="text-sm text-muted-foreground">{props.description}</p>
     </Link>

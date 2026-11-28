@@ -44,3 +44,46 @@ export const kOwnServerErrorCodes = {
   Conflict: 409,
   InternalServerError: 500,
 } as const;
+
+export const kErrorNames = {
+  OwnError: "OwnError",
+  OwnServerError: "OwnServerError",
+  ZodError: "ZodError",
+  AssertionError: "AssertionError",
+  UnknownError: "UnknownError",
+} as const;
+
+export const kErrorNamesList = Object.values(kErrorNames);
+
+export const kDefaultUserFacingErrorMessage =
+  "An error occurred. Please try again later.";
+
+/** Duck-type check for mfdoc/fimidara SDK endpoint errors. */
+export function isMfdocEndpointError(
+  error: unknown
+): error is Error & { isMfdocEndpointError: true } {
+  return Boolean(
+    error &&
+      typeof error === "object" &&
+      (error as { isMfdocEndpointError?: unknown }).isMfdocEndpointError ===
+        true &&
+      typeof (error as Error).message === "string"
+  );
+}
+
+/**
+ * OwnError and MfdocEndpointError messages are safe to show in the UI.
+ * Other errors fall back to a generic message.
+ */
+export function getUserFacingErrorMessage(
+  error: unknown,
+  fallback = kDefaultUserFacingErrorMessage
+): string {
+  if (OwnError.isOwnError(error) && error.message) {
+    return error.message;
+  }
+  if (isMfdocEndpointError(error) && error.message) {
+    return error.message;
+  }
+  return fallback;
+}

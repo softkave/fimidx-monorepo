@@ -4,7 +4,10 @@
 
 import { GetOrgsEndpointArgs } from "@/src/definitions/org";
 import { GetAlertsEndpointArgs } from "fimidx-core/definitions/alert";
-import { GetCallbacksEndpointArgs } from "fimidx-core/definitions/callback";
+import {
+  GetCallbackExecutionsEndpointArgs,
+  GetCallbacksEndpointArgs,
+} from "fimidx-core/definitions/callback";
 import { GetClientTokensEndpointArgs } from "fimidx-core/definitions/clientToken";
 import { GetGroupsEndpointArgs } from "fimidx-core/definitions/group";
 import {
@@ -128,4 +131,6 @@ export const kCallbackSWRKeys = {
   deleteCallback: () => kApiCallbackKeys.deleteCallback(),
   updateCallback: (callbackId: string) =>
     kApiCallbackKeys.updateCallback(callbackId),
+  getCallbackExecutions: (params: GetCallbackExecutionsEndpointArgs) =>
+    [kApiCallbackKeys.getCallbackExecutions(), params] as const,
 };

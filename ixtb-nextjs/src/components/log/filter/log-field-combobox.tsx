@@ -175,10 +175,7 @@ export function LogFieldCombobox(props: LogFieldComboboxProps) {
       >
         <div
           ref={anchorRef}
-          className={cn(
-            "min-h-9 min-w-[200px] flex-1 rounded-md border border-input",
-            className
-          )}
+          className={cn("min-w-[200px] flex-1", className)}
         >
           <ComboboxChips className="w-full">
             {value.map((path) => (

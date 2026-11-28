@@ -12,5 +12,9 @@
     "sourceMap": true,
     "declaration": true
   },
-  "include": ["src/**/*.ts", "test/**/*.ts"]
+  "include": [
+    "src/**/*.ts",
+    "test/**/*.ts",
+    "src/helpers/cb/executeCallback.worker.js"
+  ]
 }

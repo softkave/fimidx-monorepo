@@ -1,7 +1,7 @@
 "use client";
 
+import { getUserFacingErrorMessage } from "fimidx-core/common/error";
 import { cn } from "@/src/lib/utils.ts";
-import { isString } from "lodash-es";
 import { useEffect, useRef } from "react";
 import { toast } from "sonner";
 import { PageError } from "./error.tsx";
@@ -51,9 +51,7 @@ export function WrapLoader<T>({
         });
       } else if (error) {
         toastRef.current = toast("Error", {
-          description: isString((error as Error | undefined)?.message)
-            ? (error as Error).message
-            : "An error occurred",
+          description: getUserFacingErrorMessage(error),
           duration: Infinity,
         });
       }

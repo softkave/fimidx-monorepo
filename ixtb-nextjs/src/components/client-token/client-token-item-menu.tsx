@@ -108,10 +108,10 @@ export function ClientTokenItemMenu(props: IClientTokenItemMenuProps) {
           }
         />
         <DropdownMenuContent>
-          <DropdownMenuItem onSelect={() => setIsEditing(true)}>
+          <DropdownMenuItem onClick={() => setIsEditing(true)}>
             Edit
           </DropdownMenuItem>
-          <DropdownMenuItem onSelect={deleteClientTokenDialog.trigger}>
+          <DropdownMenuItem onClick={deleteClientTokenDialog.trigger}>
             Delete
           </DropdownMenuItem>
         </DropdownMenuContent>

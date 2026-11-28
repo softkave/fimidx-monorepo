@@ -92,10 +92,10 @@ export function ProjectItemMenu(props: IProjectItemMenuProps) {
           }
         />
         <DropdownMenuContent>
-          <DropdownMenuItem onSelect={() => setIsEditing(true)}>
+          <DropdownMenuItem onClick={() => setIsEditing(true)}>
             Edit
           </DropdownMenuItem>
-          <DropdownMenuItem onSelect={deleteProjectDialog.trigger}>
+          <DropdownMenuItem onClick={deleteProjectDialog.trigger}>
             Delete
           </DropdownMenuItem>
         </DropdownMenuContent>

@@ -3,6 +3,7 @@ import type { ICallbackExecutionObjRecord } from "../../definitions/callback.js"
 import { kObjTags } from "../../definitions/obj.js";
 import { kByTypes } from "../../definitions/other.js";
 import type { IObjStorage } from "../../storage/types.js";
+import { createStorage, getDefaultStorageType } from "../../storage/config.js";
 import { setManyObjs } from "../obj/setObjs.js";
 
 export async function addCallbackExecution(params: {
@@ -57,5 +58,39 @@ export async function addCallbackExecution(params: {
       items: [objRecord],
     },
     storage,
+  });
+
+  const executedAtDate =
+    executedAt instanceof Date ? executedAt : new Date(executedAt);
+  const isSuccess = error === null;
+  const objQuery = {
+    and: [
+        {
+          metaQuery: {
+            id: { eq: callbackId },
+            projectId: { eq: projectId },
+          },
+        },
+    ],
+  };
+  const statsStorage =
+    storage ?? createStorage({ type: getDefaultStorageType() });
+  if (!statsStorage.incrementRecordFields) {
+    throw new Error("Storage does not support atomic callback stat updates");
+  }
+  await statsStorage.incrementRecordFields({
+    query: objQuery,
+    tag: kObjTags.callback,
+    by: clientTokenId,
+    byType: kByTypes.clientToken,
+    increments: {
+      executionCount: 1,
+      successCount: isSuccess ? 1 : 0,
+      errorCount: isSuccess ? 0 : 1,
+    },
+    set: {
+      lastExecutedAt: executedAtDate,
+      ...(isSuccess ? { lastSuccessAt: executedAtDate } : { lastErrorAt: executedAtDate }),
+    },
   });
 }

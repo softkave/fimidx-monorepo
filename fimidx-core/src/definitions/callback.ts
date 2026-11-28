@@ -35,12 +35,22 @@ export interface ICallback {
   lastErrorAt: number | Date | null;
   /** When the callback is scheduled to be executed, once */
   timeout: Date | number | null;
+  /** Maximum duration of one outbound HTTP request, in milliseconds. */
+  requestTimeoutMs: number;
   /** When execution of the callback is scheduled to start, recurring */
   intervalFrom: Date | number | null;
   /** The interval between executions of the callback, recurring */
   intervalMs: number | null;
   /** The callback idempotency key */
   idempotencyKey: string | null;
+  /** HMAC secret, returned only immediately after creation or explicit rotation. */
+  signingSecret?: string;
+  /** Total recorded executions */
+  executionCount: number;
+  /** Successful executions */
+  successCount: number;
+  /** Failed executions */
+  errorCount: number;
 }
 
 export interface ICallbackObjRecord {
@@ -55,11 +65,16 @@ export interface ICallbackObjRecord {
   lastErrorAt: number | Date | null;
   /** When the callback is scheduled to be executed, once */
   timeout: Date | number | null;
+  requestTimeoutMs: number;
   /** When execution of the callback is scheduled to start, recurring */
   intervalFrom: Date | number | null;
   /** The interval between executions of the callback, recurring */
   intervalMs: number | null;
   idempotencyKey: string | null;
+  signingSecret: string;
+  executionCount: number;
+  successCount: number;
+  errorCount: number;
 }
 
 export interface ICallbackExecution {
@@ -101,6 +116,7 @@ export const addCallbackSchema = z.object({
   requestHeaders: z.record(z.string(), z.string()).optional(),
   requestBody: z.string().optional(),
   timeout: z.string().datetime().optional(),
+  requestTimeoutMs: z.number().int().positive().max(300_000).optional(),
   intervalFrom: z.string().datetime().optional(),
   intervalMs: z.number().optional(),
   idempotencyKey: z.string().min(1).optional(),
@@ -141,6 +157,24 @@ export const deleteCallbacksSchema = z.object({
   deleteMany: z.boolean().optional(),
 });
 
+export const updateCallbacksSchema = z.object({
+  query: callbacksQuerySchema,
+  update: z.object({
+    name: z.string().min(1).optional(),
+    description: z.string().optional().nullable(),
+    url: z.string().url().optional(),
+    method: callbackMethodSchema.optional(),
+    requestHeaders: z.record(z.string(), z.string()).optional().nullable(),
+    requestBody: z.string().optional().nullable(),
+    timeout: z.string().datetime().optional().nullable(),
+    requestTimeoutMs: z.number().int().positive().max(300_000).optional(),
+    intervalFrom: z.string().datetime().optional().nullable(),
+    intervalMs: z.number().optional().nullable(),
+    /** When true, generate a new signingSecret */
+    rotateSigningSecret: z.boolean().optional(),
+  }),
+});
+
 export const getCallbackExecutionsSchema = z.object({
   callbackId: z.string().min(1),
   page: z.number().optional(),
@@ -151,6 +185,7 @@ export const getCallbackExecutionsSchema = z.object({
 export type AddCallbackEndpointArgs = z.infer<typeof addCallbackSchema>;
 export type DeleteCallbacksEndpointArgs = z.infer<typeof deleteCallbacksSchema>;
 export type GetCallbacksEndpointArgs = z.infer<typeof getCallbacksSchema>;
+export type UpdateCallbacksEndpointArgs = z.input<typeof updateCallbacksSchema>;
 export type GetCallbackExecutionsEndpointArgs = z.infer<
   typeof getCallbackExecutionsSchema
 >;
@@ -166,6 +201,11 @@ export interface IGetCallbacksEndpointResponse {
   hasMore: boolean;
 }
 
+export interface IUpdateCallbacksEndpointResponse {
+  success: boolean;
+  callback?: ICallback;
+}
+
 export interface IGetCallbackExecutionsEndpointResponse {
   executions: ICallbackExecution[];
   page: number;
@@ -173,9 +213,14 @@ export interface IGetCallbackExecutionsEndpointResponse {
   hasMore: boolean;
 }
 
+/** Allowed clock skew when verifying outbound callback signatures (ms). */
+export const kCallbackSignatureMaxSkewMs = 5 * 60 * 1000;
+
 export const kCallbackFimidxHeaders = {
   callbackId: "x-fimidx-callback-id",
   lastExecutedAt: "x-fimidx-last-executed-at",
   lastSuccessAt: "x-fimidx-last-success-at",
   lastErrorAt: "x-fimidx-last-error-at",
+  timestamp: "x-fimidx-timestamp",
+  signature: "x-fimidx-signature",
 } as const;

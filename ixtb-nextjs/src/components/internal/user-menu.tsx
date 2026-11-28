@@ -26,14 +26,14 @@ export function UserMenu() {
       <DropdownMenuTrigger render={<Button variant="outline" size="icon"><UserIcon /></Button>} />
       <DropdownMenuContent>
         {/* <DropdownMenuItem
-          onSelect={() => {
+          onClick={() => {
             router.push(kClientPaths.project.profile);
           }}
         >
           Profile
         </DropdownMenuItem> */}
         <DropdownMenuItem
-          onSelect={() => {
+          onClick={() => {
             authClient.signOut();
             router.push(kClientPaths.index);
           }}

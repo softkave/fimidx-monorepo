@@ -83,10 +83,10 @@ export function OrgItemMenu(props: IOrgItemMenuProps) {
           }
         />
         <DropdownMenuContent>
-          <DropdownMenuItem onSelect={() => setIsEditing(true)}>
+          <DropdownMenuItem onClick={() => setIsEditing(true)}>
             Edit
           </DropdownMenuItem>
-          <DropdownMenuItem onSelect={deleteOrgDialog.trigger}>
+          <DropdownMenuItem onClick={deleteOrgDialog.trigger}>
             Delete
           </DropdownMenuItem>
         </DropdownMenuContent>

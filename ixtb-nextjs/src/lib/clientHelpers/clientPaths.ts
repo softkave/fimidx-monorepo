@@ -74,7 +74,22 @@ export const kClientPaths = {
           index: (orgId: string, projectId: string) =>
             `/app/orgs/${orgId}/projects/${projectId}/callbacks`,
           single: (orgId: string, projectId: string, callbackId: string) =>
-            `/app/orgs/${orgId}/projects/${projectId}/callbacks/${callbackId}`,
+            `/app/orgs/${orgId}/projects/${projectId}/callbacks/${callbackId}/details`,
+          details: (orgId: string, projectId: string, callbackId: string) =>
+            `/app/orgs/${orgId}/projects/${projectId}/callbacks/${callbackId}/details`,
+          executions: (orgId: string, projectId: string, callbackId: string) =>
+            `/app/orgs/${orgId}/projects/${projectId}/callbacks/${callbackId}/executions`,
+          edit: (orgId: string, projectId: string, callbackId: string) =>
+            `/app/orgs/${orgId}/projects/${projectId}/callbacks/${callbackId}/edit`,
+          tab: (
+            orgId: string,
+            projectId: string,
+            callbackId: string,
+            tab: string
+          ) =>
+            `/app/orgs/${orgId}/projects/${projectId}/callbacks/${callbackId}/${tab}`,
+          new: (orgId: string, projectId: string) =>
+            `/app/orgs/${orgId}/projects/${projectId}/callbacks/new`,
         },
       },
     },

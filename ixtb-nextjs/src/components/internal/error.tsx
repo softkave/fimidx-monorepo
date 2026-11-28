@@ -1,3 +1,4 @@
+import { getUserFacingErrorMessage } from "fimidx-core/common/error";
 import { cn } from "@/src/lib/utils";
 import { cva } from "class-variance-authority";
 import {
@@ -29,8 +30,7 @@ export function PageError(props: {
   wrapInTooltip?: boolean;
 }) {
   const showTitle = props.showTitle ?? true;
-  const message =
-    (props.error as Error | undefined)?.message || "An error occurred";
+  const message = getUserFacingErrorMessage(props.error);
   let messageNode = (
     <p
       className={cn(

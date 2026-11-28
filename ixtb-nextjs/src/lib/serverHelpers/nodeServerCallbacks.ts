@@ -3,6 +3,7 @@ import type {
   AddCallbackEndpointArgs,
   DeleteCallbacksEndpointArgs,
   ICallback,
+  UpdateCallbacksEndpointArgs,
 } from "fimidx-core/definitions/callback";
 import { kId0 } from "fimidx-core/definitions/system";
 import {
@@ -76,7 +77,6 @@ export async function callNodeServerAddCallbacks(params: {
     return responseBody.results;
   }
 
-  // Backward-compat if node still returns a single callback for a one-item batch.
   if (responseBody.callback) {
     return [
       {
@@ -110,6 +110,31 @@ export async function callNodeServerDeleteCallbacks(
   }
 }
 
+export async function callNodeServerUpdateCallback(
+  input: UpdateCallbacksEndpointArgs & { by: string; byType: string }
+): Promise<{ callback: ICallback | null }> {
+  const nodeServerURL = getNodeServerURL();
+  const nodeServerInternalAccessKey = getNodeServerInternalAccessKey();
+
+  const response = await fetch(`${nodeServerURL}/cb/updateCallback`, {
+    method: "POST",
+    body: JSON.stringify(input),
+    headers: {
+      "X-Internal-Access-Key": nodeServerInternalAccessKey,
+      "Content-Type": "application/json",
+    },
+  });
+
+  if (!response.ok) {
+    throw new OwnServerError("Failed to update callback", 500);
+  }
+
+  const responseBody = await response.json();
+  return {
+    callback: (responseBody.callback as ICallback | null) ?? null,
+  };
+}
+
 /**
  * Routes monitor callback add/delete through the node-server HTTP APIs so the
  * in-memory timer store stays in sync (Mongo-only writes do not).
@@ -133,7 +158,6 @@ export const nodeMonitorCallbackScheduler: IMonitorCallbackScheduler =
       if (items.length === 0) {
         return [];
       }
-      // Batch assumes shared groupId/by (monitor runners use kId0 / same actor).
       const groupId = items[0].groupId;
       const by = items[0].by;
       const results = await callNodeServerAddCallbacks({

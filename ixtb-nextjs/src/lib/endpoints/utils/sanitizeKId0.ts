@@ -12,6 +12,7 @@ import { kOwnServerErrorCodes, OwnServerError } from "fimidx-core/common/error";
 import type {
   DeleteCallbacksEndpointArgs,
   GetCallbacksEndpointArgs,
+  UpdateCallbacksEndpointArgs,
 } from "fimidx-core/definitions/callback";
 import type {
   DeleteClientTokensEndpointArgs,
@@ -164,6 +165,12 @@ export function sanitizeGetCallbacksInput(
 
 export function sanitizeDeleteCallbacksInput(
   input: DeleteCallbacksEndpointArgs
+): void {
+  sanitizeCallbacksQuery(input.query);
+}
+
+export function sanitizeUpdateCallbacksInput(
+  input: UpdateCallbacksEndpointArgs
 ): void {
   sanitizeCallbacksQuery(input.query);
 }

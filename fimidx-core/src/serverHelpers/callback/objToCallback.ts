@@ -24,10 +24,14 @@ export function objToCallback<T extends Partial<ICallback> = ICallback>(
     lastSuccessAt: record.lastSuccessAt,
     lastErrorAt: record.lastErrorAt,
     timeout: record.timeout,
+    requestTimeoutMs: record.requestTimeoutMs ?? 30_000,
     intervalFrom: record.intervalFrom,
     intervalMs: record.intervalMs,
     idempotencyKey: record.idempotencyKey,
     name: record.name,
     description: record.description,
+    executionCount: record.executionCount ?? 0,
+    successCount: record.successCount ?? 0,
+    errorCount: record.errorCount ?? 0,
   } as T;
 }

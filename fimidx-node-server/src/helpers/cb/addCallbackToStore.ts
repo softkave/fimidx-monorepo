@@ -3,6 +3,7 @@ import {kPromiseStore} from '../../ctx/promiseStore.js';
 import {fimidxNodeWinstonLogger} from '../../utils/fimidxNodeloggers.js';
 import {executeCallback} from './executeCallback.js';
 import {removeCallbackFromStore} from './removeCallbackFromStore.js';
+import {packTimeout} from './timeoutPacker.js';
 
 export function addCallbackToStore(params: {
   id: string;
@@ -10,23 +11,18 @@ export function addCallbackToStore(params: {
   intervalFrom?: Date | null;
   intervalMs?: number | null;
 }) {
-  // TODO: implement timeout packing
-
   // Replace any existing timer for this id (e.g. after interval/status updates).
   if (kCallbackStore[params.id]) {
     removeCallbackFromStore(params.id);
   }
 
   if (params.timeoutDate) {
+    const dueAtMs = params.timeoutDate.getTime();
     kCallbackStore[params.id] = {
       id: params.id,
-      timeoutHandle: setTimeout(() => {
-        delete kCallbackStore[params.id];
-        kPromiseStore.callAndForget(() =>
-          executeCallback({callbackId: params.id}),
-        );
-      }, params.timeoutDate.getTime() - Date.now()),
+      dueAtMs,
     };
+    packTimeout({id: params.id, dueAtMs});
   } else if (params.intervalMs && params.intervalFrom) {
     const now = new Date();
     const adder = () => {

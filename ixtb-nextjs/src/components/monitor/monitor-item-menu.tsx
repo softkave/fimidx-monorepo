@@ -103,7 +103,7 @@ export function MonitorItemMenu(props: IMonitorItemMenuProps) {
         />
         <DropdownMenuContent>
           <DropdownMenuItem
-            onSelect={() =>
+            onClick={() =>
               router.push(
                 kClientPaths.app.org.project.monitors.edit(
                   orgId,
@@ -115,7 +115,7 @@ export function MonitorItemMenu(props: IMonitorItemMenuProps) {
           >
             Edit
           </DropdownMenuItem>
-          <DropdownMenuItem onSelect={deleteDialog.trigger}>
+          <DropdownMenuItem onClick={deleteDialog.trigger}>
             Delete
           </DropdownMenuItem>
         </DropdownMenuContent>

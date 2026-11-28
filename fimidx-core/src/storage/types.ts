@@ -22,6 +22,15 @@ export interface IObjStorage {
   // Bulk/Batch Operations (Phase 1 & 2)
   bulkUpsert(params: BulkUpsertParams): Promise<BulkUpsertResult>;
   bulkUpdate(params: BulkUpdateParams): Promise<BulkUpdateResult>;
+  /** Atomically increments numeric fields in one matching object record. */
+  incrementRecordFields?(params: {
+    query: IObjQuery;
+    tag: string;
+    increments: Record<string, number>;
+    set?: Record<string, unknown>;
+    by: string;
+    byType: string;
+  }): Promise<void>;
   bulkDelete(params: BulkDeleteParams): Promise<BulkDeleteResult>;
   cleanupDeletedObjs(params?: CleanupDeletedObjsParams): Promise<CleanupResult>;
   withTransaction<T>(

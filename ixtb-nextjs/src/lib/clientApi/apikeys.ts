@@ -76,6 +76,7 @@ export const kApiCallbackKeys = {
   getCallback: (callbackId: string) => `/api/callbacks/${callbackId}`,
   deleteCallback: () => `/api/callbacks`,
   updateCallback: (callbackId: string) => `/api/callbacks/${callbackId}`,
+  getCallbackExecutions: () => `/api/callbacks/executions/fetch`,
 };
 
 export const kApiSourceMapKeys = {

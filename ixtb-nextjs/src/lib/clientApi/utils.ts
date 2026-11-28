@@ -1,22 +1,45 @@
 "use client";
 
+import {
+  getUserFacingErrorMessage,
+  kDefaultUserFacingErrorMessage,
+  kErrorNamesList,
+  OwnError,
+} from "fimidx-core/common/error";
 import { first, isArray, isFunction, isObject, isString } from "lodash-es";
 import { useCallback, useMemo } from "react";
-import { AnyFn, OrArray, convertToArray } from "softkave-js-utils";
+import { AnyFn, AnyObject, OrArray, convertToArray } from "softkave-js-utils";
 import { toast } from "sonner";
 import { Arguments, Key as SWRKey, useSWRConfig } from "swr";
 import { ixtbConsoleLogger } from "../common/ixtb-loggers";
 
+async function readResponseJson(res: Response): Promise<unknown> {
+  try {
+    return await res.json();
+  } catch (error) {
+    ixtbConsoleLogger.error(error);
+    throw new OwnError(kDefaultUserFacingErrorMessage);
+  }
+}
+
 export async function handleResponseError(res: Response) {
   if (res.status !== 200) {
-    const json = await res.json();
+    const json = (await readResponseJson(res)) as AnyObject;
     // TODO: map server zod errors to fields, and other error fields
-    throw new Error(isString(json.message) ? json.message : "Unknown error");
+    let errorMessage = isString(json?.message) ? json.message : "Unknown error";
+    if (
+      !isString(json?.name) ||
+      !(kErrorNamesList as readonly string[]).includes(json.name)
+    ) {
+      errorMessage = kDefaultUserFacingErrorMessage;
+      ixtbConsoleLogger.error(json);
+    }
+    throw new OwnError(errorMessage);
   }
 }
 
 export async function handleResponseSuccess<T>(res: Response) {
-  const json = await res.json();
+  const json = await readResponseJson(res);
   return json as T;
 }
 
@@ -144,9 +167,7 @@ export function useMutationHandler<TFn extends AnyFn>(
         convertToArray(opts.onError)?.forEach((fn) => fn?.(error, args));
         if (showToast) {
           toast.error("Error", {
-            description: isString((error as Error | undefined)?.message)
-              ? (error as Error).message
-              : "An error occurred",
+            description: getUserFacingErrorMessage(error),
           });
         }
 

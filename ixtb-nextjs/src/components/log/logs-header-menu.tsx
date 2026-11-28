@@ -40,7 +40,7 @@ export function LogsHeaderMenu(props: ILogsHeaderMenuProps) {
         />
         <DropdownMenuContent>
           <DropdownMenuItem
-            onSelect={() => onShowFiltersAndSort(!showFiltersAndSort)}
+            onClick={() => onShowFiltersAndSort(!showFiltersAndSort)}
           >
             {showFiltersAndSort ? "Hide Filters" : "Show Filters"}
           </DropdownMenuItem>

@@ -12,6 +12,7 @@ import {
   FileStackIcon,
   KeyIcon,
   LogsIcon,
+  WebhookIcon,
 } from "lucide-react";
 import { useMemo } from "react";
 import { SidebarNavItems } from "./sidebar-nav-items";
@@ -38,6 +39,11 @@ function getItems(orgId: string, projectId: string) {
       title: "Alerts",
       url: kClientPaths.app.org.project.alerts.index(orgId, projectId),
       icon: BellRingIcon,
+    },
+    {
+      title: "Callbacks",
+      url: kClientPaths.app.org.project.callbacks.index(orgId, projectId),
+      icon: WebhookIcon,
     },
     {
       title: "Source Maps",

@@ -1,4 +1,4 @@
-import { isString } from "lodash-es";
+import { getUserFacingErrorMessage } from "fimidx-core/common/error";
 import { useCallback } from "react";
 import { toast } from "sonner";
 import { ixtbConsoleLogger } from "../common/ixtb-loggers";
@@ -17,9 +17,7 @@ export function useMutationFnWithRetry<
           error: JSON.stringify(error),
         });
         toast.error("Error", {
-          description: isString((error as Error | undefined)?.message)
-            ? (error as Error).message
-            : "An error occurred",
+          description: getUserFacingErrorMessage(error),
           action: {
             label: "Retry",
             onClick: () => wrapper(...args),

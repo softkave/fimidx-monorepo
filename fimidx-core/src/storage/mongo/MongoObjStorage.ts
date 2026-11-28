@@ -8,6 +8,7 @@ import {
   type IGranularUpdate,
   type IInputObjRecord,
   type IObj,
+  type IObjQuery,
 } from "../../definitions/obj.js";
 import { MongoQueryTransformer } from "../query/MongoQueryTransformer.js";
 import type {
@@ -486,6 +487,37 @@ export class MongoObjStorage implements IObjStorage {
       updatedObjs,
       totalProcessed,
     };
+  }
+
+  async incrementRecordFields(params: {
+    query: IObjQuery;
+    tag: string;
+    increments: Record<string, number>;
+    set?: Record<string, unknown>;
+    by: string;
+    byType: string;
+  }): Promise<void> {
+    const filter = this.queryTransformer.transformFilter(
+      params.query,
+      new Date()
+    );
+    filter.tag = params.tag;
+    filter.deletedAt = null;
+    const $inc = Object.fromEntries(
+      Object.entries(params.increments).map(([key, value]) => [
+        `objRecord.${key}`,
+        value,
+      ])
+    );
+    const $set: Record<string, unknown> = {
+      updatedAt: new Date(),
+      updatedBy: params.by,
+      updatedByType: params.byType,
+    };
+    for (const [key, value] of Object.entries(params.set ?? {})) {
+      $set[`objRecord.${key}`] = value;
+    }
+    await this.objModel.updateOne(filter, { $inc, $set });
   }
 
   async bulkDelete(

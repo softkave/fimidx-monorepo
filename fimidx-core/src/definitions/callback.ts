@@ -145,6 +145,8 @@ export const callbacksQuerySchema = z.object({
   name: stringMetaQuerySchema.optional(),
 });
 
+export type CallbacksQuery = z.infer<typeof callbacksQuerySchema>;
+
 export const getCallbacksSchema = z.object({
   query: callbacksQuerySchema,
   page: z.number().optional(),
@@ -174,6 +176,10 @@ export const updateCallbacksSchema = z.object({
     rotateSigningSecret: z.boolean().optional(),
   }),
 });
+
+export type UpdateCallbackFields = z.input<
+  typeof updateCallbacksSchema
+>['update'];
 
 export const getCallbackExecutionsSchema = z.object({
   callbackId: z.string().min(1),

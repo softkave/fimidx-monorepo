@@ -2,7 +2,7 @@ import {DeleteCallbacksEndpointArgs} from 'fimidx-core/definitions/callback';
 import {mfdocConstruct, MfdocHttpEndpointMethod} from 'mfdoc';
 import {AnyObject} from 'softkave-js-utils';
 import {kTags} from '../tags.js';
-import {kProjectId} from '../utils.js';
+import {kCallbacksQuery} from './callbackTypes.js';
 
 export const deleteCallbacksSchema =
   mfdocConstruct.constructHttpEndpointDefinition<
@@ -25,15 +25,7 @@ export const deleteCallbacksSchema =
       fields: {
         query: mfdocConstruct.constructObjectField({
           required: true,
-          data: mfdocConstruct.constructObject({
-            name: 'CallbacksQuery',
-            fields: {
-              projectId: mfdocConstruct.constructObjectField({
-                required: true,
-                data: kProjectId,
-              }),
-            },
-          }),
+          data: kCallbacksQuery,
         }),
         deleteMany: mfdocConstruct.constructObjectField({
           required: false,

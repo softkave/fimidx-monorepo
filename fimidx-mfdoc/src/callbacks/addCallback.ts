@@ -6,6 +6,7 @@ import {mfdocConstruct, MfdocHttpEndpointMethod} from 'mfdoc';
 import {AnyObject} from 'softkave-js-utils';
 import {kTags} from '../tags.js';
 import {kProjectId} from '../utils.js';
+import {kCallback} from './callbackTypes.js';
 
 export const addCallbackSchema = mfdocConstruct.constructHttpEndpointDefinition<
   AnyObject,
@@ -103,9 +104,7 @@ export const addCallbackSchema = mfdocConstruct.constructHttpEndpointDefinition<
     fields: {
       callback: mfdocConstruct.constructObjectField({
         required: true,
-        data: mfdocConstruct.constructObject({
-          name: 'Callback',
-        }),
+        data: kCallback,
       }),
     },
   }),

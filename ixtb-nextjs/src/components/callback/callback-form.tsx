@@ -38,6 +38,7 @@ import {
 } from "../ui/select";
 import { Textarea } from "../ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "../ui/toggle-group";
+import { DateTimePicker } from "../ui/date-picker";
 
 const callbackFormSchema = z
   .object({
@@ -388,9 +389,8 @@ export function CallbackForm(props: ICallbackFormProps) {
               <FormItem>
                 <FormLabel>Run at</FormLabel>
                 <FormControl>
-                  <Input
-                    type="datetime-local"
-                    value={field.value ?? ""}
+                  <DateTimePicker
+                    value={field.value}
                     onChange={field.onChange}
                   />
                 </FormControl>

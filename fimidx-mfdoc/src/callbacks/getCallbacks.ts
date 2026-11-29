@@ -5,7 +5,7 @@ import {
 import {mfdocConstruct, MfdocHttpEndpointMethod} from 'mfdoc';
 import {AnyObject} from 'softkave-js-utils';
 import {kTags} from '../tags.js';
-import {kProjectId} from '../utils.js';
+import {kCallback, kCallbacksQuery, kObjectSort} from './callbackTypes.js';
 
 export const getCallbacksSchema =
   mfdocConstruct.constructHttpEndpointDefinition<
@@ -28,15 +28,7 @@ export const getCallbacksSchema =
       fields: {
         query: mfdocConstruct.constructObjectField({
           required: true,
-          data: mfdocConstruct.constructObject({
-            name: 'CallbacksQuery',
-            fields: {
-              projectId: mfdocConstruct.constructObjectField({
-                required: true,
-                data: kProjectId,
-              }),
-            },
-          }),
+          data: kCallbacksQuery,
         }),
         page: mfdocConstruct.constructObjectField({
           required: false,
@@ -46,30 +38,36 @@ export const getCallbacksSchema =
           required: false,
           data: mfdocConstruct.constructNumber({}),
         }),
+        sort: mfdocConstruct.constructObjectField({
+          required: false,
+          data: mfdocConstruct.constructArray({type: kObjectSort}),
+        }),
       },
     }),
-    responseBody: mfdocConstruct.constructObject<IGetCallbacksEndpointResponse>({
-      name: 'GetCallbacksResult',
-      description: 'Listed callbacks.',
-      fields: {
-        callbacks: mfdocConstruct.constructObjectField({
-          required: true,
-          data: mfdocConstruct.constructArray({
-            type: mfdocConstruct.constructObject({name: 'Callback'}),
+    responseBody: mfdocConstruct.constructObject<IGetCallbacksEndpointResponse>(
+      {
+        name: 'GetCallbacksResult',
+        description: 'Listed callbacks.',
+        fields: {
+          callbacks: mfdocConstruct.constructObjectField({
+            required: true,
+            data: mfdocConstruct.constructArray({
+              type: kCallback,
+            }),
           }),
-        }),
-        page: mfdocConstruct.constructObjectField({
-          required: true,
-          data: mfdocConstruct.constructNumber({}),
-        }),
-        limit: mfdocConstruct.constructObjectField({
-          required: true,
-          data: mfdocConstruct.constructNumber({}),
-        }),
-        hasMore: mfdocConstruct.constructObjectField({
-          required: true,
-          data: mfdocConstruct.constructBoolean({}),
-        }),
+          page: mfdocConstruct.constructObjectField({
+            required: true,
+            data: mfdocConstruct.constructNumber({}),
+          }),
+          limit: mfdocConstruct.constructObjectField({
+            required: true,
+            data: mfdocConstruct.constructNumber({}),
+          }),
+          hasMore: mfdocConstruct.constructObjectField({
+            required: true,
+            data: mfdocConstruct.constructBoolean({}),
+          }),
+        },
       },
-    }),
+    ),
   });

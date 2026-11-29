@@ -5,7 +5,7 @@ import {
 import {mfdocConstruct, MfdocHttpEndpointMethod} from 'mfdoc';
 import {AnyObject} from 'softkave-js-utils';
 import {kTags} from '../tags.js';
-import {kProjectId} from '../utils.js';
+import {kCallback, kCallbacksQuery, kUpdateCallbackFields} from './callbackTypes.js';
 
 export const updateCallbacksSchema =
   mfdocConstruct.constructHttpEndpointDefinition<
@@ -28,37 +28,11 @@ export const updateCallbacksSchema =
       fields: {
         query: mfdocConstruct.constructObjectField({
           required: true,
-          data: mfdocConstruct.constructObject({
-            name: 'CallbacksQuery',
-            fields: {
-              projectId: mfdocConstruct.constructObjectField({
-                required: true,
-                data: kProjectId,
-              }),
-              id: mfdocConstruct.constructObjectField({
-                required: false,
-                data: mfdocConstruct.constructObject({ name: 'StringMetaQuery' }),
-              }),
-            },
-          }),
+          data: kCallbacksQuery,
         }),
         update: mfdocConstruct.constructObjectField({
           required: true,
-          data: mfdocConstruct.constructObject({
-            name: 'UpdateCallbackFields',
-            fields: {
-              requestTimeoutMs: mfdocConstruct.constructObjectField({
-                required: false,
-                data: mfdocConstruct.constructNumber({
-                  description: 'Maximum outbound request duration in milliseconds.',
-                }),
-              }),
-              rotateSigningSecret: mfdocConstruct.constructObjectField({
-                required: false,
-                data: mfdocConstruct.constructBoolean({}),
-              }),
-            },
-          }),
+          data: kUpdateCallbackFields,
         }),
       },
     }),
@@ -70,6 +44,10 @@ export const updateCallbacksSchema =
           success: mfdocConstruct.constructObjectField({
             required: true,
             data: mfdocConstruct.constructBoolean({}),
+          }),
+          callback: mfdocConstruct.constructObjectField({
+            required: false,
+            data: kCallback,
           }),
         },
       }),

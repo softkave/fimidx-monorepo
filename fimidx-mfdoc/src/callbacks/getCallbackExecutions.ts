@@ -5,6 +5,7 @@ import {
 import {mfdocConstruct, MfdocHttpEndpointMethod} from 'mfdoc';
 import {AnyObject} from 'softkave-js-utils';
 import {kTags} from '../tags.js';
+import {kObjectSort} from './callbackTypes.js';
 
 export const getCallbackExecutionsSchema =
   mfdocConstruct.constructHttpEndpointDefinition<
@@ -39,6 +40,12 @@ export const getCallbackExecutionsSchema =
           limit: mfdocConstruct.constructObjectField({
             required: false,
             data: mfdocConstruct.constructNumber({}),
+          }),
+          sort: mfdocConstruct.constructObjectField({
+            required: false,
+            data: mfdocConstruct.constructArray({
+              type: kObjectSort,
+            }),
           }),
         },
       }),

@@ -16,6 +16,18 @@ bun dev
 
 Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
 
+## MCP
+
+The hosted MCP endpoint is `/api/mcp` and uses stateless Streamable HTTP. Connect with a fimidx client-token JWT in `Authorization: Bearer <token>`. Log tools require the token to have `log:read` permission on each requested project.
+
+Available tools:
+
+- `list_logs` — query and paginate project logs.
+- `list_log_fields` — list indexed log fields for a project.
+- `report_issue` — create a follow-up issue in ChoreBuddy.
+
+Configure issue reporting on the server with `CHOREBUDDY_API_TOKEN` and `CHOREBUDDY_LIST_ID`. `CHOREBUDDY_API_URL` is optional and defaults to `https://chorebuddy.fimidara.com`.
+
 You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
 
 This project uses [`next/font`](https://nextjs.group/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.

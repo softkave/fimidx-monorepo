@@ -1,4 +1,3 @@
-import {randomUUID} from 'crypto';
 import {Request, Response} from 'express';
 import {kOwnServerErrorCodes, OwnServerError} from 'fimidx-core/common/error';
 import {
@@ -9,6 +8,7 @@ import {
 import {kByTypes} from 'fimidx-core/definitions/other';
 import {addCallback} from 'fimidx-core/serverHelpers/index';
 import {getDeferredPromise} from 'softkave-js-utils';
+import {v7 as uuidv7} from 'uuid';
 import {z} from 'zod';
 import {kAddCallbackQueue} from '../../ctx/callback.js';
 import {kPromiseStore} from '../../ctx/promiseStore.js';
@@ -104,7 +104,7 @@ function enqueueAddCallback(params: {
   const promise = getDeferredPromise<ICallback>();
   const fimidxIdempotencyKey =
     params.item.idempotencyKey ||
-    `__fimidx_generated_${randomUUID()}_${Date.now()}`;
+    `__fimidx_generated_${uuidv7()}_${Date.now()}`;
   const item: AddCallbackEndpointArgs = {
     ...params.item,
     idempotencyKey: fimidxIdempotencyKey,

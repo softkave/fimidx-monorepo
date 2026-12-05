@@ -1,5 +1,5 @@
 import axios, {AxiosError} from 'axios';
-import {randomUUID} from 'node:crypto';
+import {v7 as uuidv7} from 'uuid';
 import {getObjModel} from 'fimidx-core/db/fimidx.mongo';
 import {
   callbackMethodSchema,
@@ -32,7 +32,7 @@ export async function executeCallback(params: {callbackId: string}) {
   }
 
   const callback = objToCallback(obj);
-  const executionId = randomUUID();
+  const executionId = uuidv7();
   const startedAt = Date.now();
   fimidxNodeWinstonLogger.info('Executing callback', {
     callbackId: callback.id,

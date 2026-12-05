@@ -45,7 +45,9 @@ describe('internal auth request diagnostics', () => {
     expect(next).not.toHaveBeenCalled();
     expect(res.setHeader).toHaveBeenCalledWith(
       'x-request-id',
-      expect.stringMatching(/^[0-9a-f-]{36}$/)
+      expect.stringMatching(
+        /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
+      )
     );
     expect(mocks.warn).toHaveBeenCalledWith(
       'Rejected internal HTTP request',

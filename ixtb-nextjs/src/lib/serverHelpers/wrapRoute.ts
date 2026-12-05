@@ -1,8 +1,8 @@
 import { AssertionError } from "assert";
-import { randomUUID } from "node:crypto";
 import { OwnError, OwnServerError } from "fimidx-core/common/error";
 import { NextRequest } from "next/server";
 import { AnyFn, AnyObject } from "softkave-js-utils";
+import { v7 as uuidv7 } from "uuid";
 import { ZodError } from "zod";
 import { ixtbConsoleLogger } from "../common/ixtb-loggers";
 
@@ -17,7 +17,7 @@ function requestIdFor(req: NextRequest): string {
   const incoming = req.headers.get(kRequestIdHeader)?.trim();
   return incoming && kSafeRequestIdPattern.test(incoming)
     ? incoming
-    : randomUUID();
+    : uuidv7();
 }
 
 function withRequestId(response: Response, requestId: string): Response {

@@ -1,4 +1,4 @@
-import {randomUUID} from 'node:crypto';
+import {v7 as uuidv7} from 'uuid';
 import type {RequestHandler} from 'express';
 import {fimidxNodeWinstonLogger} from '../utils/fimidxNodeloggers.js';
 
@@ -14,7 +14,7 @@ export function createInternalAuthMiddleware(
     const requestId =
       incomingRequestId && kSafeRequestIdPattern.test(incomingRequestId)
         ? incomingRequestId
-        : randomUUID();
+        : uuidv7();
     req.headers[kRequestIdHeader] = requestId;
     res.setHeader(kRequestIdHeader, requestId);
 

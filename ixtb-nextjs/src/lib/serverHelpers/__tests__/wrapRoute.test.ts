@@ -53,7 +53,7 @@ describe("wrapRoute request diagnostics", () => {
     const response = await handler(request, { params: Promise.resolve({}) });
 
     expect(response.headers.get("x-request-id")).toMatch(
-      /^[0-9a-f-]{36}$/
+      /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
     );
     expect(loggerError.mock.calls[0][0].path).toBe("/api/test");
   });

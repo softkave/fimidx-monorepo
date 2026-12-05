@@ -7,7 +7,8 @@ fimidx provides dx utils for building and managing web applications. It provides
 ## Code Style & Conventions
 
 - Prefer async functions over sync functions.
-- Do not use Mongo's `_id` but `id` field on every collection, so, every collection you add should have an `id` field. `id` values used should also be prefixed with resource type. Use `prefixObjId` in `/fimidx-core/src/definitions/obj.ts` to prefix an `id` with type.
+- Generate UUID identifiers with UUID v7 from the `uuid` package (`import {v7 as uuidv7} from 'uuid'`). Use the generated UUID as-is for correlation IDs; prefix resource IDs with their resource type using `prefixObjId` from `/fimidx-core/src/definitions/obj.ts`.
+- Do not use Mongo's `_id`; use the `id` field on every collection.
 - For UI work, use existing shadcn/ui components wherever they fit; compose or extend them before building custom UI.
 
 ## Architecture

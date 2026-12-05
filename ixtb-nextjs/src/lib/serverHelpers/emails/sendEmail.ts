@@ -8,6 +8,7 @@ import {
 } from "fimidx-core/definitions/email";
 import { Resend } from "resend";
 import { AnyObject, convertToArray, OmitFrom } from "softkave-js-utils";
+import { v7 as uuidv7 } from "uuid";
 import { ixtbConsoleLogger } from "../../common/ixtb-loggers";
 
 const { resend: resendConfig } = getCoreConfig();
@@ -52,7 +53,7 @@ export async function createEmailRecord(params: {
   callerId: string | null;
 }) {
   const newEmailRecord = {
-    id: crypto.randomUUID(),
+    id: uuidv7(),
     from: params.from,
     to: params.to,
     subject: params.subject,

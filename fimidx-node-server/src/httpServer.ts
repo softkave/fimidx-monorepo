@@ -9,10 +9,14 @@ import {purgeSourceMapCacheEndpoint} from './httpEndpoints/internalCbs/purgeSour
 import {symbolicateLogsEndpoint} from './httpEndpoints/internalCbs/symbolicateLogsEndpoint.js';
 import {unzipSourceMapsEndpoint} from './httpEndpoints/internalCbs/unzipSourceMapsEndpoint.js';
 import {errorMiddleware} from './http/errorMiddleware.js';
+import {
+  createInternalAuthMiddleware,
+  kInternalAccessKeyHeader,
+} from './http/internalAuthMiddleware.js';
 import {wrapAsync} from './http/wrapAsync.js';
 import {fimidxNodeWinstonLogger} from './utils/fimidxNodeloggers.js';
 
-export const kInternalAccessKeyHeader = 'x-internal-access-key';
+export {kInternalAccessKeyHeader};
 
 export function startHttpServer(params: {
   port: number;
@@ -23,14 +27,8 @@ export function startHttpServer(params: {
 
   fimidxNodeWinstonLogger.info('Starting HTTP server');
 
+  app.use(createInternalAuthMiddleware(internalAccessKey));
   app.use(express.json());
-  app.use((req, res, next) => {
-    if (req.headers[kInternalAccessKeyHeader] === internalAccessKey) {
-      next();
-    } else {
-      res.status(401).send('Unauthorized');
-    }
-  });
 
   app.post('/cb/addCallback', wrapAsync(addCallbackEndpoint));
   app.post('/cb/deleteCallbacks', wrapAsync(deleteCallbacksEndpoint));

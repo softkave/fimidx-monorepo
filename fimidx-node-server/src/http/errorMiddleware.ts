@@ -5,12 +5,6 @@ import type {IHttpOutgoingErrorResponse} from '../types/http.js';
 import {fimidxNodeWinstonLogger} from '../utils/fimidxNodeloggers.js';
 
 export const errorMiddleware: ErrorRequestHandler = (err, req, res, next) => {
-  fimidxNodeWinstonLogger.error('Request error', {
-    error: err,
-    url: req.url,
-    method: req.method,
-  });
-
   if (res.headersSent) {
     next(err);
     return;
@@ -28,6 +22,14 @@ export const errorMiddleware: ErrorRequestHandler = (err, req, res, next) => {
   } else if (err instanceof Error) {
     message = err.message;
   }
+
+  fimidxNodeWinstonLogger.error('Request error', {
+    error: err,
+    requestId: req.get('x-request-id'),
+    path: req.path,
+    method: req.method,
+    status: statusCode,
+  });
 
   const response: IHttpOutgoingErrorResponse = {
     type: 'error',

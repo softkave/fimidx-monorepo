@@ -4,6 +4,7 @@ import { kFimidxPermissions } from "fimidx-core/definitions/permission";
 import { fimidxConsoleLogger } from "fimidx-core/common/logger/fimidx-console-logger";
 import { getLogFields, getLogs } from "fimidx-core/serverHelpers/index";
 import { z } from "zod";
+import { v7 as uuidv7 } from "uuid";
 import type { IClientToken } from "fimidx-core/definitions/clientToken";
 import { checkPermissionForClientTokenOrUser } from "@/src/lib/serverHelpers/permissions";
 
@@ -111,7 +112,7 @@ export function createFimidxMcpServer(actor: FimidxMcpActor) {
               title,
               description: `${details}\n\nReported by fimidx MCP user ${actor.userId} (client token ${actor.clientToken.id}).`,
               tagNames: ["feedback", "mcp"],
-              externalId: `fimidx-mcp-issue-${crypto.randomUUID()}`,
+              externalId: `fimidx-mcp-issue-${uuidv7()}`,
             }),
             cache: "no-store",
           }

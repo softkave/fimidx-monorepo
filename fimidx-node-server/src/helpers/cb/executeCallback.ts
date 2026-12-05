@@ -1,4 +1,5 @@
 import axios, {AxiosError} from 'axios';
+import {v7 as uuidv7} from 'uuid';
 import {getObjModel} from 'fimidx-core/db/fimidx.mongo';
 import {
   callbackMethodSchema,
@@ -31,8 +32,13 @@ export async function executeCallback(params: {callbackId: string}) {
   }
 
   const callback = objToCallback(obj);
+  const executionId = uuidv7();
+  const startedAt = Date.now();
   fimidxNodeWinstonLogger.info('Executing callback', {
     callbackId: callback.id,
+    executionId,
+    method: callback.method,
+    targetHost: new URL(callback.url).host,
   });
 
   const timestamp = new Date().toISOString();
@@ -121,6 +127,7 @@ export async function executeCallback(params: {callbackId: string}) {
 
     kPromiseStore.callAndForget(async () => {
       await addCallbackExecution({
+        executionId,
         projectId: callback.projectId,
         groupId: callback.groupId,
         callbackId,
@@ -135,11 +142,29 @@ export async function executeCallback(params: {callbackId: string}) {
         clientTokenId: callback.createdBy,
       });
     });
+    fimidxNodeWinstonLogger.info('Callback execution succeeded', {
+      callbackId,
+      executionId,
+      responseStatusCode: responseStatus,
+      durationMs: Date.now() - startedAt,
+    });
   } catch (error) {
+    const axiosError = error as AxiosError;
+    fimidxNodeWinstonLogger.error('Callback execution failed', {
+      callbackId,
+      executionId,
+      durationMs: Date.now() - startedAt,
+      error: {
+        name: error instanceof Error ? error.name : 'UnknownError',
+        message: error instanceof Error ? error.message : String(error),
+        code: axiosError.code,
+        responseStatusCode: axiosError.response?.status,
+      },
+    });
     kPromiseStore.callAndForget(async () => {
-      const axiosError = error as AxiosError;
       if (axiosError.response) {
         await addCallbackExecution({
+          executionId,
           projectId: callback.projectId,
           groupId: callback.groupId,
           callbackId,
@@ -159,6 +184,7 @@ export async function executeCallback(params: {callbackId: string}) {
         });
       } else {
         await addCallbackExecution({
+          executionId,
           projectId: callback.projectId,
           groupId: callback.groupId,
           callbackId,

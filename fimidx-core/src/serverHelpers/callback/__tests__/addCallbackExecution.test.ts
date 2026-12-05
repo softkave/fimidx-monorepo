@@ -104,6 +104,7 @@ describe("addCallbackExecution integration", () => {
     });
 
     const executedAt = new Date();
+    const executionId = "callback-execution-correlation-test";
     const responseHeaders = { "content-type": "application/json" };
     const responseBody = '{"status": "success"}';
     const responseStatusCode = 200;
@@ -112,6 +113,7 @@ describe("addCallbackExecution integration", () => {
       projectId: defaultProjectId,
       groupId: defaultGroupId,
       callbackId: callback.id,
+      executionId,
       error: null,
       responseHeaders,
       responseBody,
@@ -133,6 +135,7 @@ describe("addCallbackExecution integration", () => {
     expect(result.executions).toHaveLength(1);
     const execution = result.executions[0];
     expect(execution.callbackId).toBe(callback.id);
+    expect(execution.executionId).toBe(executionId);
     expect(execution.error).toBeNull();
     expect(execution.responseHeaders).toEqual(responseHeaders);
     expect(execution.responseBodyRaw).toBe(responseBody);

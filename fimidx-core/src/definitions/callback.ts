@@ -79,6 +79,8 @@ export interface ICallbackObjRecord {
 
 export interface ICallbackExecution {
   id: string;
+  /** Correlation id for the callback execution attempt. */
+  executionId?: string;
   groupId: string;
   projectId: string;
   callbackId: string;
@@ -92,6 +94,7 @@ export interface ICallbackExecution {
 }
 
 export interface ICallbackExecutionObjRecord {
+  executionId?: string;
   callbackId: string;
   error: string | null;
   responseHeaders: Record<string, string> | null;

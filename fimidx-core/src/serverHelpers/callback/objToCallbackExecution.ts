@@ -10,6 +10,9 @@ export function objToCallbackExecution(obj: IObj): ICallbackExecution {
 
   return {
     id: obj.id,
+    ...(obj.objRecord.executionId
+      ? { executionId: obj.objRecord.executionId }
+      : {}),
     groupId: obj.groupId,
     projectId: obj.projectId,
     callbackId: obj.objRecord.callbackId,

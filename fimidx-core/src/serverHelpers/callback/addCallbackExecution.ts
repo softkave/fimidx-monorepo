@@ -7,6 +7,7 @@ import { createStorage, getDefaultStorageType } from "../../storage/config.js";
 import { setManyObjs } from "../obj/setObjs.js";
 
 export async function addCallbackExecution(params: {
+  executionId?: string;
   projectId: string;
   groupId: string;
   callbackId: string;
@@ -19,6 +20,7 @@ export async function addCallbackExecution(params: {
   storage?: IObjStorage;
 }) {
   const {
+    executionId,
     projectId,
     groupId,
     callbackId,
@@ -39,6 +41,7 @@ export async function addCallbackExecution(params: {
     responseContentType?.includes("text/json");
 
   const objRecord: ICallbackExecutionObjRecord = {
+    ...(executionId ? { executionId } : {}),
     callbackId,
     error,
     responseHeaders,

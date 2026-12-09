@@ -4,7 +4,7 @@ import { ClientTokenListContainer } from "./client-tokens-container.tsx";
 import { ClientTokensHeader } from "./client-tokens-header.tsx";
 
 export function ClientTokensPage(props: {
-  projectId: string;
+  projectId?: string;
   orgId: string;
   className?: string;
   title?: string;

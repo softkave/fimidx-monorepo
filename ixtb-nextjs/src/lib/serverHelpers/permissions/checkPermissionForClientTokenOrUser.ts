@@ -1,6 +1,7 @@
 import { kOwnServerErrorCodes, OwnServerError } from "fimidx-core/common/error";
 import { fimidxConsoleLogger } from "fimidx-core/common/logger/fimidx-console-logger";
 import type { IClientToken } from "fimidx-core/definitions/clientToken";
+import { kId0 } from "fimidx-core/definitions/system";
 import { getOrgIdFromProjectId } from ".";
 import { requirePermissionForClientToken } from "./requirePermissionForClientToken";
 import { requirePermissionForUser } from "./requirePermissionForUser";
@@ -18,7 +19,16 @@ export async function checkPermissionForClientTokenOrUser(
 ): Promise<void> {
   const { projectId, action, clientToken, userId } = params;
 
+  const isOrgScoped = projectId === kId0;
+  if (isOrgScoped && !params.groupId) {
+    throw new OwnServerError(
+      "groupId is required for org-scoped permission check",
+      kOwnServerErrorCodes.BadRequest
+    );
+  }
+
   const groupId = params.groupId ?? (await getOrgIdFromProjectId(projectId));
+  const target = isOrgScoped ? groupId : projectId;
 
   if (clientToken) {
     await requirePermissionForClientToken({
@@ -26,7 +36,7 @@ export async function checkPermissionForClientTokenOrUser(
       projectId,
       groupId,
       clientToken,
-      target: projectId,
+      target,
     });
     return;
   }
@@ -36,7 +46,7 @@ export async function checkPermissionForClientTokenOrUser(
       action,
       userId,
       orgId: groupId,
-      target: projectId,
+      target,
     });
     return;
   }

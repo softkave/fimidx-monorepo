@@ -217,7 +217,7 @@ export function PermissionSelector({
             )}
           >
             <Checkbox
-              id={`permission-${action}`}
+              id={`permission-${targetId}-${action}`}
               checked={selectedActions.has(action)}
               onCheckedChange={(checked) =>
                 handleToggle(action, checked === true)
@@ -225,7 +225,9 @@ export function PermissionSelector({
               disabled={readonly}
             />
             <Label
-              htmlFor={readonly ? undefined : `permission-${action}`}
+              htmlFor={
+                readonly ? undefined : `permission-${targetId}-${action}`
+              }
               className="text-sm font-normal cursor-pointer flex flex-col gap-1 items-start"
               title={permissionDescription(action)}
             >

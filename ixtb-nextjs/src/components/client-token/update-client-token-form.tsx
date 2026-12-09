@@ -7,6 +7,7 @@ import {
 import { zodResolver } from "@hookform/resolvers/zod";
 import type { IPermissionAtom } from "fimidx-core/definitions/permission";
 import { IClientToken } from "fimidx-core/definitions/clientToken";
+import { kId0 } from "fimidx-core/definitions/system";
 import { useCallback, useEffect, useState } from "react";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
@@ -23,6 +24,7 @@ import {
 import { Input } from "../ui/input.tsx";
 import { Textarea } from "../ui/textarea.tsx";
 import { PermissionSelector } from "./permission-selector";
+import { OrgPermissionSelector } from "./org-permission-selector";
 
 export interface IUpdateClientTokenFormProps {
   clientToken: IClientToken;
@@ -73,6 +75,8 @@ export function UpdateClientTokenForm(props: IUpdateClientTokenFormProps) {
     onSuccess: handleSuccess,
   });
 
+  const isOrgWide = clientToken.projectId === kId0;
+
   const onSubmit = useCallback(
     async (values: z.infer<typeof updateClientTokenFormSchema>) => {
       const permissionsPayload = permissions.map((p) => ({
@@ -81,7 +85,7 @@ export function UpdateClientTokenForm(props: IUpdateClientTokenFormProps) {
       }));
       await updateClientTokenHook.trigger({
         query: {
-          projectId: clientToken.projectId,
+          ...(isOrgWide ? {} : { projectId: clientToken.projectId }),
           groupId: clientToken.groupId,
           id: { eq: clientToken.id },
         },
@@ -98,6 +102,7 @@ export function UpdateClientTokenForm(props: IUpdateClientTokenFormProps) {
       clientToken.id,
       clientToken.projectId,
       clientToken.groupId,
+      isOrgWide,
       permissions,
     ]
   );
@@ -143,11 +148,19 @@ export function UpdateClientTokenForm(props: IUpdateClientTokenFormProps) {
             </FormItem>
           )}
         />
-        <PermissionSelector
-          value={permissions}
-          onChange={setPermissions}
-          targetId={clientToken.projectId}
-        />
+        {isOrgWide ? (
+          <OrgPermissionSelector
+            orgId={clientToken.groupId}
+            value={permissions}
+            onChange={setPermissions}
+          />
+        ) : (
+          <PermissionSelector
+            value={permissions}
+            onChange={setPermissions}
+            targetId={clientToken.projectId}
+          />
+        )}
         <Button type="submit" className="w-full">
           Update Client Token
         </Button>

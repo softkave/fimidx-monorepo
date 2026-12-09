@@ -4,6 +4,7 @@ import type {
   CheckClientTokenPermissionsEndpointArgs,
   CheckClientTokenPermissionsEndpointResponse,
 } from "../../definitions/clientToken.js";
+import { kId0 } from "../../definitions/system.js";
 import type { IObjStorage } from "../../storage/types.js";
 import { getPermissions } from "../permission/getPermissions.js";
 import { getFimidxManagedClientTokenPermission } from "./addClientTokenPermissions.js";
@@ -14,7 +15,8 @@ export async function checkClientTokenPermissions(params: {
 }) {
   const { args, storage } = params;
   const { query, items } = args;
-  const { projectId, clientTokenId, groupId } = query;
+  const { projectId: inputProjectId, clientTokenId, groupId } = query;
+  const projectId = inputProjectId ?? kId0;
 
   const permissions = await Promise.all(
     items.map(async (item) => {

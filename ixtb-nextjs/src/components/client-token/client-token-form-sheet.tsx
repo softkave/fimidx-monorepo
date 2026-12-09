@@ -15,7 +15,7 @@ import { UpdateClientTokenForm } from "./update-client-token-form.tsx";
 
 export interface IClientTokenFormSheetProps {
   orgId: string;
-  projectId: string;
+  projectId?: string;
   clientToken?: IClientToken;
   isOpen: boolean;
   onOpenChange: (isOpen: boolean) => void;

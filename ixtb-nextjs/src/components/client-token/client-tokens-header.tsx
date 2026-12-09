@@ -1,6 +1,7 @@
 "use client";
 
 import { kClientPaths } from "@/src/lib/clientHelpers/clientPaths";
+import { kId0 } from "fimidx-core/definitions/system";
 import { PlusIcon } from "lucide-react";
 import { useRouter } from "@/src/lib/clientHooks/useRouter";
 import { useState } from "react";
@@ -11,7 +12,7 @@ import { ClientTokenFormSheet } from "./client-token-form-sheet";
 export function ClientTokensHeader(props: {
   className?: string;
   orgId: string;
-  projectId: string;
+  projectId?: string;
   title?: string;
   description?: string;
 }) {
@@ -28,19 +29,22 @@ export function ClientTokensHeader(props: {
             return;
           }
 
-          const orgId = clientToken.meta?.orgId;
-          const projectId = clientToken.meta?.projectId;
+          const isOrgWide = clientToken.projectId === kId0;
+          const orgId = clientToken.meta?.orgId ?? clientToken.groupId;
+          const projectId = isOrgWide ? undefined : clientToken.meta?.projectId;
 
-          if (!orgId || !projectId) {
+          if (!orgId || (!isOrgWide && !projectId)) {
             return;
           }
 
           router.push(
-            kClientPaths.app.org.project.clientToken.single(
-              orgId,
-              projectId,
-              clientToken.id
-            )
+            isOrgWide
+              ? kClientPaths.app.org.clientToken.single(orgId, clientToken.id)
+              : kClientPaths.app.org.project.clientToken.single(
+                  orgId,
+                  projectId!,
+                  clientToken.id
+                )
           );
         }}
         orgId={props.orgId}

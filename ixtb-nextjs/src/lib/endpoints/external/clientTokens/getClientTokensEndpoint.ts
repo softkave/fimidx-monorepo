@@ -3,6 +3,7 @@ import {
   getClientTokensSchema,
 } from "fimidx-core/definitions/clientToken";
 import { kFimidxPermissions } from "fimidx-core/definitions/permission";
+import { kId0 } from "fimidx-core/definitions/system";
 import { getClientTokens } from "fimidx-core/serverHelpers/index";
 import {
   checkPermissionForClientTokenOrUser,
@@ -27,8 +28,9 @@ export const getClientTokensEndpoint: NextMaybeAuthenticatedEndpointFn<
 
   sanitizeGetClientTokensInput(input);
 
-  const query = input.query as { projectId: string; groupId: string };
-  const { groupId, projectId } = query;
+  const projectId = input.query.projectId ?? kId0;
+  const groupId = input.query.groupId;
+  input.query.projectId = projectId;
   await checkPermissionForClientTokenOrUser({
     clientToken,
     userId,

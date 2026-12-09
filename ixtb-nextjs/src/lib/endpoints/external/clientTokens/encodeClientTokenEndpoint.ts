@@ -4,6 +4,7 @@ import {
   encodeClientTokenJWTSchema,
 } from "fimidx-core/definitions/clientToken";
 import { kFimidxPermissions } from "fimidx-core/definitions/permission";
+import { kId0 } from "fimidx-core/definitions/system";
 import {
   encodeClientTokenJWT,
   getClientTokenById,
@@ -29,7 +30,7 @@ export const encodeClientTokenEndpoint: NextMaybeAuthenticatedEndpointFn<
 
   const clientToken = await getClientTokenById({
     id: input.id,
-    projectId: input.projectId,
+    projectId: input.projectId ?? kId0,
     groupId: input.groupId,
   });
 

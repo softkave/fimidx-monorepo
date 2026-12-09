@@ -23,10 +23,11 @@ import {
 import { Input } from "../ui/input.tsx";
 import { Textarea } from "../ui/textarea.tsx";
 import { PermissionSelector } from "./permission-selector";
+import { OrgPermissionSelector } from "./org-permission-selector";
 
 export interface IAddClientTokenFormProps {
   orgId: string;
-  projectId: string;
+  projectId?: string;
   onSubmitComplete: (clientToken: IClientToken) => void;
 }
 
@@ -71,12 +72,12 @@ export function AddClientTokenForm(props: IAddClientTokenFormProps) {
           ? permissions.map((p) => ({ action: p.action, target: p.target }))
           : undefined;
       await addClientTokenHook.trigger({
-        projectId,
+        ...(projectId ? { projectId } : {}),
         groupId: orgId,
         name: values.name,
         description: values.description,
         meta: {
-          projectId,
+          ...(projectId ? { projectId } : {}),
           orgId,
         },
         permissions: permissionsPayload as never,
@@ -126,11 +127,19 @@ export function AddClientTokenForm(props: IAddClientTokenFormProps) {
             </FormItem>
           )}
         />
-        <PermissionSelector
-          value={permissions}
-          onChange={setPermissions}
-          targetId={projectId}
-        />
+        {projectId ? (
+          <PermissionSelector
+            value={permissions}
+            onChange={setPermissions}
+            targetId={projectId}
+          />
+        ) : (
+          <OrgPermissionSelector
+            orgId={orgId}
+            value={permissions}
+            onChange={setPermissions}
+          />
+        )}
         <Button type="submit" className="w-full">
           Create Client Token
         </Button>

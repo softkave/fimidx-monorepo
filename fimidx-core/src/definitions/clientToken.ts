@@ -54,15 +54,15 @@ export interface IClientTokenObjRecord {
 
 export const addClientTokenSchema = z.object({
   groupId: z.string().min(1),
-  projectId: z.string().min(1),
+  projectId: z.string().min(1).optional(),
   name: z.string().min(1).optional(),
   description: z.string().optional(),
   meta: inputObjRecordSchema.optional(),
-  permissions: z.array(clientTokenPermissionSchema).max(100).optional(),
+  permissions: z.array(clientTokenPermissionSchema).max(1000).optional(),
 });
 
 export const clientTokenQuerySchema = z.object({
-  projectId: z.string().min(1),
+  projectId: z.string().min(1).optional(),
   groupId: z.string().min(1),
   id: stringMetaQuerySchema.optional(),
   name: stringMetaQuerySchema.optional(),
@@ -78,8 +78,8 @@ export const updateClientTokensSchema = z.object({
     name: z.string().min(1).optional(),
     description: z.string().optional(),
     meta: inputObjRecordSchema.optional(),
-    addPermissions: z.array(clientTokenPermissionSchema).max(100).optional(),
-    removePermissions: z.array(clientTokenPermissionSchema).max(100).optional(),
+    addPermissions: z.array(clientTokenPermissionSchema).max(1000).optional(),
+    removePermissions: z.array(clientTokenPermissionSchema).max(1000).optional(),
     removeAllPermissions: z.boolean().optional(),
   }),
   query: clientTokenQuerySchema,
@@ -91,11 +91,11 @@ export const updateClientTokenPermissionsSchema = z.object({
   query: z.object({
     id: z.string().min(1),
     groupId: z.string().min(1),
-    projectId: z.string().min(1),
+    projectId: z.string().min(1).optional(),
   }),
   update: z.object({
-    addPermissions: z.array(clientTokenPermissionSchema).max(100).optional(),
-    removePermissions: z.array(clientTokenPermissionSchema).max(100).optional(),
+    addPermissions: z.array(clientTokenPermissionSchema).max(1000).optional(),
+    removePermissions: z.array(clientTokenPermissionSchema).max(1000).optional(),
     removeAllPermissions: z.boolean().optional(),
   }),
 });
@@ -103,10 +103,10 @@ export const updateClientTokenPermissionsSchema = z.object({
 export const addClientTokenPermissionsSchema = z.object({
   query: z.object({
     groupId: z.string().min(1),
-    projectId: z.string().min(1),
+    projectId: z.string().min(1).optional(),
     clientTokenId: z.string().min(1),
   }),
-  permissions: z.array(clientTokenPermissionSchema).max(100),
+  permissions: z.array(clientTokenPermissionSchema).max(1000),
 });
 
 export const deleteClientTokensSchema = z.object({
@@ -124,7 +124,7 @@ export const getClientTokensSchema = z.object({
 
 export const encodeClientTokenJWTSchema = z.object({
   id: z.string().min(1),
-  projectId: z.string().min(1),
+  projectId: z.string().min(1).optional(),
   groupId: z.string().min(1).optional(),
   refresh: z.boolean().optional(),
   expiresAt: z.date().optional(),
@@ -136,7 +136,7 @@ export const refreshClientTokenJWTSchema = z.object({
 
 export const checkClientTokenPermissionsSchema = z.object({
   query: z.object({
-    projectId: z.string().min(1),
+    projectId: z.string().min(1).optional(),
     clientTokenId: z.string().min(1),
     groupId: z.string().min(1),
   }),

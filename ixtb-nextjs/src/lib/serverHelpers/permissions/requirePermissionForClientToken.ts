@@ -34,7 +34,7 @@ export async function requirePermissionForClientToken(params: {
   const { results } = await checkClientTokenPermissions({
     args: {
       query: {
-        projectId,
+        projectId: clientToken.projectId,
         groupId,
         clientTokenId: clientToken.id,
       },

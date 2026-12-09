@@ -8,6 +8,7 @@ import type {
   IPermissionTarget,
 } from "../../definitions/permission.js";
 import type { IObjStorage } from "../../storage/types.js";
+import { kId0 } from "../../definitions/system.js";
 import { addPermissions } from "../permission/addPermissions.js";
 
 /** Entity is always the client token id; stored as-is. */
@@ -126,7 +127,7 @@ export async function addClientTokenPermissions(params: {
   by: string;
   byType: string;
   groupId: string;
-  projectId: string;
+  projectId?: string;
   permissions: IClientTokenPermissionInput[] | IPermissionAtom[];
   clientTokenId: string;
   storage?: IObjStorage;
@@ -135,11 +136,12 @@ export async function addClientTokenPermissions(params: {
     by,
     byType,
     groupId,
-    projectId,
+    projectId: inputProjectId,
     permissions: inputPermissions,
     clientTokenId,
     storage,
   } = params;
+  const projectId = inputProjectId ?? kId0;
   const permissionAtoms: IPermissionAtom[] = inputPermissions.map((p) =>
     "entity" in p && p.entity !== undefined
       ? (p as IPermissionAtom)

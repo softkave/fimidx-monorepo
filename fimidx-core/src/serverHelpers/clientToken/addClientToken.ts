@@ -6,6 +6,7 @@ import type {
 } from "../../definitions/clientToken.js";
 import { kObjTags } from "../../definitions/obj.js";
 import type { IPermissionAtom } from "../../definitions/permission.js";
+import { kId0 } from "../../definitions/system.js";
 import type { IObjStorage } from "../../storage/types.js";
 import { setManyObjs } from "../obj/setObjs.js";
 import {
@@ -24,11 +25,12 @@ export async function addClientToken(params: {
   const {
     name: inputName,
     description,
-    projectId,
+    projectId: inputProjectId,
     meta,
     permissions,
     groupId,
   } = args;
+  const projectId = inputProjectId ?? kId0;
   const date = new Date();
   const name =
     inputName ??

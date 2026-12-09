@@ -10,6 +10,7 @@ import {
   type IObjQuery,
 } from "../../definitions/obj.js";
 import type { IPermissionAtom } from "../../definitions/permission.js";
+import { kId0 } from "../../definitions/system.js";
 import type { IObjStorage } from "../../storage/types.js";
 import { kOwnServerErrorCodes, OwnServerError } from "../../common/error.js";
 import { getManyObjs } from "../obj/getObjs.js";
@@ -53,7 +54,7 @@ export function getClientTokensObjQuery(params: {
   const {
     name,
     meta,
-    projectId,
+    projectId: inputProjectId,
     groupId,
     id,
     createdAt,
@@ -61,6 +62,7 @@ export function getClientTokensObjQuery(params: {
     createdBy,
     updatedBy,
   } = query;
+  const projectId = inputProjectId ?? kId0;
 
   const filterArr: Array<IObjRecordQueryItem> = [];
 
@@ -191,7 +193,7 @@ export async function getClientTokens<
 
   const { permissions } = includePermissions
     ? await getClientTokensPermissions({
-        projectId: args.query.projectId,
+        projectId: args.query.projectId ?? kId0,
         clientTokenIds: objs.map((obj) => obj.id),
         groupId: args.query.groupId,
         storage,
@@ -230,14 +232,15 @@ export async function getClientTokens<
   };
 }
 
-/** Fetch a single client token by id; projectId (and optionally groupId) required for scoped lookup. */
+/** Fetch a single client token by id; projectId (defaults to kId0 for org-wide) and optionally groupId for scoped lookup. */
 export async function getClientTokenById(params: {
   id: string;
-  projectId: string;
+  projectId?: string;
   groupId?: string;
   storage?: IObjStorage;
 }): Promise<IClientToken> {
-  const { id, projectId, groupId, storage } = params;
+  const { id, projectId: inputProjectId, groupId, storage } = params;
+  const projectId = inputProjectId ?? kId0;
   const objQuery: IObjQuery = {
     and: [
       {

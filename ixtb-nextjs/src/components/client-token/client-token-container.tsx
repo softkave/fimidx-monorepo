@@ -16,7 +16,7 @@ export interface IClientTokenContainerRenderProps {
 }
 
 export interface IClientTokenContainerProps {
-  projectId: string;
+  projectId?: string;
   clientTokenId: string;
   groupId: string;
   render?: (response: IClientTokenContainerRenderProps) => React.ReactNode;
@@ -36,7 +36,7 @@ export function ClientTokenContainer(props: IClientTokenContainerProps) {
       limit: 1,
       includePermissions: true,
       query: {
-        projectId,
+        ...(projectId ? { projectId } : {}),
         groupId,
         id: {
           eq: clientTokenId,

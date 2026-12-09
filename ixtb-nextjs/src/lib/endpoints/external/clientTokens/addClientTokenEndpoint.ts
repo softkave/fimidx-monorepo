@@ -3,6 +3,7 @@ import {
   addClientTokenSchema,
 } from "fimidx-core/definitions/clientToken";
 import { kFimidxPermissions } from "fimidx-core/definitions/permission";
+import { kId0 } from "fimidx-core/definitions/system";
 import { addClientToken } from "fimidx-core/serverHelpers/index";
 import { checkPermissionForClientTokenOrUser } from "../../../serverHelpers/permissions";
 import { NextMaybeAuthenticatedEndpointFn } from "../../types";
@@ -18,17 +19,18 @@ export const addClientTokenEndpoint: NextMaybeAuthenticatedEndpointFn<
 
   const input = addClientTokenSchema.parse(await req.json());
   sanitizeAddClientTokenInput(input);
+  const projectId = input.projectId ?? kId0;
 
   await checkPermissionForClientTokenOrUser({
     clientToken,
     userId,
     groupId: input.groupId,
-    projectId: input.projectId,
+    projectId,
     action: kFimidxPermissions.clientToken.mutate,
   });
 
   const { clientToken: newClientToken } = await addClientToken({
-    args: input,
+    args: { ...input, projectId },
     by: getBy().by,
     byType: getBy().byType,
   });

@@ -1,32 +1,37 @@
 import { useEncodeClientTokenJWT } from "@/src/lib/clientApi/clientToken";
 import { IClientToken } from "fimidx-core/definitions/clientToken";
+import { kId0 } from "fimidx-core/definitions/system";
 import { useCallback } from "react";
 import { Copyable } from "../internal/copyable";
 import { ObfuscateText } from "../internal/obfuscate-text";
 import { Button } from "../ui/button";
 import { ClientTokenItemMenu } from "./client-token-item-menu";
+import { OrgPermissionSelector } from "./org-permission-selector";
 import { PermissionSelector } from "./permission-selector";
 export interface IClientTokenProps {
   clientToken: IClientToken;
 }
 
 export function ClientToken(props: IClientTokenProps) {
+  const isOrgWide = props.clientToken.projectId === kId0;
   const encodeClientTokenJWT = useEncodeClientTokenJWT({
     clientTokenId: props.clientToken.id,
   });
 
   const handleEncodeClientTokenJWT = useCallback(async () => {
-    const projectId =
-      props.clientToken.meta?.projectId ?? props.clientToken.projectId;
+    const projectId = isOrgWide
+      ? undefined
+      : props.clientToken.meta?.projectId ?? props.clientToken.projectId;
     const groupId = props.clientToken.meta?.orgId ?? props.clientToken.groupId;
-    if (!projectId || !groupId) return;
+    if (!groupId || (!isOrgWide && !projectId)) return;
     await encodeClientTokenJWT.trigger({
       id: props.clientToken.id,
-      projectId,
+      ...(projectId ? { projectId } : {}),
       groupId,
     });
   }, [
     encodeClientTokenJWT,
+    isOrgWide,
     props.clientToken.id,
     props.clientToken.projectId,
     props.clientToken.groupId,
@@ -36,12 +41,13 @@ export function ClientToken(props: IClientTokenProps) {
 
   const { data } = encodeClientTokenJWT;
 
-  const orgId = props.clientToken.meta?.orgId;
-  const projectId =
-    props.clientToken.meta?.projectId ?? props.clientToken.projectId;
+  const orgId = props.clientToken.meta?.orgId ?? props.clientToken.groupId;
+  const projectId = isOrgWide
+    ? undefined
+    : props.clientToken.meta?.projectId ?? props.clientToken.projectId;
   const groupId = props.clientToken.meta?.groupId ?? props.clientToken.groupId;
 
-  if (!orgId || !projectId) {
+  if (!orgId || (!isOrgWide && !projectId)) {
     return null;
   }
 
@@ -66,16 +72,18 @@ export function ClientToken(props: IClientTokenProps) {
             {props.clientToken.description}
           </p>
         )}
-        <div className="flex flex-col gap-2">
-          <h3 className="text-sm font-medium text-muted-foreground">
-            Project ID
-          </h3>
-          <Copyable produceText={() => projectId}>
-            <pre className="text-sm text-muted-foreground bg-muted p-2 rounded-md whitespace-pre-wrap break-all">
-              <code>{projectId}</code>
-            </pre>
-          </Copyable>
-        </div>
+        {!isOrgWide && projectId && (
+          <div className="flex flex-col gap-2">
+            <h3 className="text-sm font-medium text-muted-foreground">
+              Project ID
+            </h3>
+            <Copyable produceText={() => projectId}>
+              <pre className="text-sm text-muted-foreground bg-muted p-2 rounded-md whitespace-pre-wrap break-all">
+                <code>{projectId}</code>
+              </pre>
+            </Copyable>
+          </div>
+        )}
         <div className="flex flex-col gap-2">
           <h3 className="text-sm font-medium text-muted-foreground">
             Group ID
@@ -86,14 +94,21 @@ export function ClientToken(props: IClientTokenProps) {
             </pre>
           </Copyable>
         </div>
-        {permissions.length > 0 && (
-          <>
+        {isOrgWide ? (
+          <OrgPermissionSelector
+            orgId={orgId}
+            value={permissions}
+            readonly
+          />
+        ) : (
+          permissions.length > 0 &&
+          projectId && (
             <PermissionSelector
               value={permissions}
               targetId={projectId}
               readonly
             />
-          </>
+          )
         )}
         <div className="flex flex-col gap-4">
           <div className="flex justify-between items-center gap-2">

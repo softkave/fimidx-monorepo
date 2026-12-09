@@ -311,7 +311,7 @@ export function sanitizeUpdateClientTokensInput(
 
 export function sanitizeEncodeClientTokenJWTInput(input: {
   id: string;
-  projectId: string;
+  projectId?: string;
   groupId?: string;
   [key: string]: unknown;
 }): void {

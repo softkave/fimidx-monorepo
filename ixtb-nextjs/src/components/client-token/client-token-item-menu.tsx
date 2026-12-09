@@ -4,6 +4,7 @@ import { useDeleteClientTokens } from "@/src/lib/clientApi/clientToken";
 import { kClientPaths } from "@/src/lib/clientHelpers/clientPaths";
 import { cn } from "@/src/lib/utils";
 import { IClientToken } from "fimidx-core/definitions/clientToken";
+import { kId0 } from "fimidx-core/definitions/system";
 import { isString } from "lodash-es";
 import { Ellipsis, Loader2 } from "lucide-react";
 import { useRouter } from "@/src/lib/clientHooks/useRouter";
@@ -24,7 +25,7 @@ export interface IClientTokenItemMenuProps {
   onDeleting?: () => void;
   onDeleted?: () => void;
   routeAfterDelete?: string | boolean;
-  projectId: string;
+  projectId?: string;
 }
 
 export function ClientTokenItemMenu(props: IClientTokenItemMenuProps) {
@@ -36,6 +37,7 @@ export function ClientTokenItemMenu(props: IClientTokenItemMenuProps) {
     projectId,
   } = props;
 
+  const isOrgWide = clientToken.projectId === kId0;
   const router = useRouter();
   const [isEditing, setIsEditing] = useState(false);
   const deleteClientTokenHook = useDeleteClientTokens({
@@ -43,17 +45,24 @@ export function ClientTokenItemMenu(props: IClientTokenItemMenuProps) {
       toast.success("ClientToken deleted");
       onDeleted?.();
       if (routeAfterDelete) {
-        const orgId = clientToken.meta?.orgId;
-        const projectId = clientToken.meta?.projectId;
+        const orgId = clientToken.meta?.orgId ?? clientToken.groupId;
+        const tokenProjectId = isOrgWide
+          ? undefined
+          : clientToken.meta?.projectId;
 
-        if (!orgId || !projectId) {
+        if (!orgId || (!isOrgWide && !tokenProjectId)) {
           return;
         }
 
         router.push(
           isString(routeAfterDelete)
             ? routeAfterDelete
-            : kClientPaths.app.org.project.clientToken.index(orgId, projectId)
+            : isOrgWide
+              ? kClientPaths.app.org.clientToken.index(orgId)
+              : kClientPaths.app.org.project.clientToken.index(
+                  orgId,
+                  tokenProjectId!
+                )
         );
       }
     },
@@ -63,7 +72,7 @@ export function ClientTokenItemMenu(props: IClientTokenItemMenuProps) {
     onDeleting?.();
     deleteClientTokenHook.trigger({
       query: {
-        projectId,
+        ...(isOrgWide ? {} : { projectId }),
         groupId: clientToken.groupId,
         id: {
           eq: clientToken.id,

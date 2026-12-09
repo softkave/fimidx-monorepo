@@ -18,6 +18,11 @@ export const kClientPaths = {
         single: (orgId: string, memberId: string) =>
           `/app/orgs/${orgId}/members/${memberId}`,
       },
+      clientToken: {
+        index: (orgId: string) => `/app/orgs/${orgId}/client-tokens`,
+        single: (orgId: string, clientTokenId: string) =>
+          `/app/orgs/${orgId}/client-tokens/${clientTokenId}`,
+      },
       project: {
         index: (orgId: string) => `/app/orgs/${orgId}/projects`,
         single: (orgId: string, projectId: string) =>

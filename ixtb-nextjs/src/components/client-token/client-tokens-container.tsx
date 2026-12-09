@@ -24,7 +24,7 @@ export interface IClientTokenListContainerProps {
   filter?: IClientTokenListContainerFilter;
   className?: string;
   clientTokensContainerClassName?: string;
-  projectId: string;
+  projectId?: string;
   groupId: string;
 }
 
@@ -45,7 +45,7 @@ export function ClientTokenListContainer({
     limit: pageSize,
     includePermissions: true,
     query: {
-      projectId,
+      ...(projectId ? { projectId } : {}),
       groupId,
       ...filter,
     },

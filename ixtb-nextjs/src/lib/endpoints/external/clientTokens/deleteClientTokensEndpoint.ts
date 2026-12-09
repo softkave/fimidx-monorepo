@@ -1,6 +1,7 @@
 import { kOwnServerErrorCodes, OwnServerError } from "fimidx-core/common/error";
 import { deleteClientTokensSchema } from "fimidx-core/definitions/clientToken";
 import { kFimidxPermissions } from "fimidx-core/definitions/permission";
+import { kId0 } from "fimidx-core/definitions/system";
 import {
   deleteClientTokens,
   getClientTokens,
@@ -21,8 +22,9 @@ export const deleteClientTokensEndpoint: NextMaybeAuthenticatedEndpointFn<
 
   const input = deleteClientTokensSchema.parse(await req.json());
   sanitizeDeleteClientTokensInput(input);
-  const query = input.query as { projectId: string; groupId: string };
-  const { groupId, projectId } = query;
+  const projectId = input.query.projectId ?? kId0;
+  const groupId = input.query.groupId;
+  input.query.projectId = projectId;
   const { by, byType } = getBy();
   const deleteMany = input.deleteMany ?? false;
 

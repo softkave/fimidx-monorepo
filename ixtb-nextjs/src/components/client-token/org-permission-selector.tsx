@@ -69,7 +69,7 @@ export function OrgPermissionSelector({
 
   return (
     <div className={cn("space-y-4", className)}>
-      <div className="flex items-center justify-between gap-3 rounded-lg border p-3">
+      <div className="flex items-center justify-between gap-3">
         <div className="space-y-0.5">
           <Label
             htmlFor={`grant-all-projects-${orgId}`}

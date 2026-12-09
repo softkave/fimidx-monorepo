@@ -6,7 +6,7 @@ import {
   SidebarGroupLabel,
 } from "@/src/components/ui/sidebar";
 import { kClientPaths } from "@/src/lib/clientHelpers/clientPaths";
-import { AppWindowIcon, KeyRoundIcon } from "lucide-react";
+import { AppWindowIcon, KeyIcon } from "lucide-react";
 import { useMemo } from "react";
 import { SidebarNavItems } from "./sidebar-nav-items";
 import { ISidebarItem } from "./types";
@@ -23,7 +23,7 @@ function getItems(orgId: string) {
     {
       title: "Client Tokens",
       url: kClientPaths.app.org.clientToken.index(orgId),
-      icon: KeyRoundIcon,
+      icon: KeyIcon,
     },
   ];
 

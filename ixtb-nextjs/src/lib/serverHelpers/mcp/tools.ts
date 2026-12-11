@@ -1,16 +1,62 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { getLogFieldsSchema, getLogsSchema } from "fimidx-core/definitions/log";
-import { kFimidxPermissions } from "fimidx-core/definitions/permission";
+import type { ToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
 import { fimidxConsoleLogger } from "fimidx-core/common/logger/fimidx-console-logger";
-import { getLogFields, getLogs } from "fimidx-core/serverHelpers/index";
-import { z } from "zod";
-import { v7 as uuidv7 } from "uuid";
 import type { IClientToken } from "fimidx-core/definitions/clientToken";
+import type { GetGroupsEndpointArgs } from "fimidx-core/definitions/group";
+import {
+  getLogFieldsSchema,
+  getLogsSchema,
+  type ILog,
+} from "fimidx-core/definitions/log";
+import {
+  numberMetaQuerySchema,
+  objRecordQueryListSchema,
+  objSortListSchema,
+  stringMetaQuerySchema,
+} from "fimidx-core/definitions/obj";
+import { kFimidxPermissions } from "fimidx-core/definitions/permission";
+import { kId0 } from "fimidx-core/definitions/system";
+import {
+  getGroups,
+  getLogFields,
+  getLogs,
+  getPermissions,
+  getProjects,
+} from "fimidx-core/serverHelpers/index";
+import { v7 as uuidv7 } from "uuid";
+import { z } from "zod";
 import { checkPermissionForClientTokenOrUser } from "@/src/lib/serverHelpers/permissions";
 
 export type FimidxMcpActor = {
   clientToken: IClientToken;
   userId: string;
+};
+
+/** Read-only, closed-world lookups against fimidx data. */
+const kReadOnlyAnnotations: ToolAnnotations = {
+  readOnlyHint: true,
+  destructiveHint: false,
+  idempotentHint: true,
+  openWorldHint: false,
+};
+
+/** Creates a new external feedback record; each call adds another item. */
+const kReportIssueAnnotations: ToolAnnotations = {
+  readOnlyHint: false,
+  destructiveHint: false,
+  idempotentHint: false,
+  openWorldHint: true,
+};
+
+type NumberMetaQuery = z.infer<typeof numberMetaQuerySchema>;
+
+const DURATION_UNITS_MS: Record<string, number> = {
+  ms: 1,
+  s: 1_000,
+  m: 60_000,
+  h: 3_600_000,
+  d: 86_400_000,
+  w: 604_800_000,
 };
 
 function auditTool(actor: FimidxMcpActor, toolName: string) {
@@ -40,22 +86,585 @@ async function requireLogRead(actor: FimidxMcpActor, projectId: string) {
   });
 }
 
+function parseDurationToMs(since: string): number {
+  const match = since.trim().match(/^(\d+)\s*(ms|s|m|h|d|w)$/i);
+  if (!match) {
+    throw new Error(
+      `Invalid 'since' duration "${since}". Expected a relative duration like "15m", "1h", "24h", "7d", or "30s".`
+    );
+  }
+  const amount = Number(match[1]);
+  const unit = match[2].toLowerCase();
+  return amount * DURATION_UNITS_MS[unit];
+}
+
+function parseTimestampToMs(value: string | number, label: string): number {
+  if (typeof value === "number") {
+    if (!Number.isFinite(value)) {
+      throw new Error(`Invalid '${label}' timestamp: ${value}`);
+    }
+    return value;
+  }
+  const parsed = Date.parse(value);
+  if (Number.isNaN(parsed)) {
+    throw new Error(
+      `Invalid '${label}' timestamp "${value}". Use an ISO-8601 date string (e.g. "2026-12-10T12:00:00Z") or epoch milliseconds.`
+    );
+  }
+  return parsed;
+}
+
+function buildCreatedAtQuery(params: {
+  since?: string;
+  from?: string | number;
+  to?: string | number;
+  existing?: NumberMetaQuery;
+  nowMs?: number;
+}): NumberMetaQuery | undefined {
+  const { since, from, to, existing, nowMs = Date.now() } = params;
+  if (!since && from === undefined && to === undefined) {
+    return existing;
+  }
+
+  const next: NumberMetaQuery = { ...(existing ?? {}) };
+  if (since) {
+    next.gte = nowMs - parseDurationToMs(since);
+  }
+  if (from !== undefined) {
+    next.gte = parseTimestampToMs(from, "from");
+  }
+  if (to !== undefined) {
+    next.lte = parseTimestampToMs(to, "to");
+  }
+  return next;
+}
+
+function matchesLogSearch(
+  log: ILog,
+  search: string,
+  caseSensitive: boolean
+): boolean {
+  const haystack = JSON.stringify(log.data ?? {});
+  if (caseSensitive) {
+    return haystack.includes(search);
+  }
+  return haystack.toLowerCase().includes(search.toLowerCase());
+}
+
+async function listAccessibleOrgs(
+  actor: FimidxMcpActor,
+  params: { name?: string; page?: number; limit?: number } = {}
+) {
+  const groupId = actor.clientToken.groupId;
+  // getGroups only applies projectId when provided, so org lookups are bounded
+  // by the token's groupId instead. The core schema marks projectId required
+  // for update/delete safety, so it is cast away here for this read-only query.
+  const args = {
+    query: {
+      ...(groupId ? { id: { eq: groupId } } : {}),
+      ...(params.name ? { name: { like: params.name } } : {}),
+    },
+    page: params.page,
+    limit: params.limit,
+  } as GetGroupsEndpointArgs;
+  const result = await getGroups({ args });
+
+  return {
+    orgs: result.groups.map((group) => ({
+      id: group.id,
+      name: group.name,
+      description: group.description,
+      createdAt: group.createdAt,
+      updatedAt: group.updatedAt,
+    })),
+    page: result.page,
+    limit: result.limit,
+    hasMore: result.hasMore,
+  };
+}
+
+async function listAccessibleProjects(
+  actor: FimidxMcpActor,
+  params: {
+    orgId?: string;
+    orgName?: string;
+    name?: string;
+    page?: number;
+    limit?: number;
+  } = {}
+) {
+  const tokenGroupId = actor.clientToken.groupId;
+  const tokenProjectId = actor.clientToken.projectId;
+
+  if (params.orgId && tokenGroupId && params.orgId !== tokenGroupId) {
+    return {
+      projects: [],
+      page: params.page ?? 1,
+      limit: params.limit ?? 100,
+      hasMore: false,
+    };
+  }
+
+  const orgsResult = await listAccessibleOrgs(actor, {
+    name: params.orgName,
+  });
+
+  const matchingOrgs = params.orgId
+    ? orgsResult.orgs.filter((org) => org.id === params.orgId)
+    : orgsResult.orgs;
+
+  if (matchingOrgs.length === 0) {
+    return {
+      projects: [],
+      page: params.page ?? 1,
+      limit: params.limit ?? 100,
+      hasMore: false,
+    };
+  }
+
+  const orgNameById = new Map(matchingOrgs.map((org) => [org.id, org.name]));
+  const allProjects: Array<{
+    id: string;
+    name: string;
+    description?: string | null;
+    orgId: string;
+    orgName: string;
+    createdAt: Date;
+    updatedAt: Date;
+  }> = [];
+
+  let hasMore = false;
+  for (const org of matchingOrgs) {
+    const result = await getProjects({
+      args: {
+        query: {
+          orgId: org.id,
+          ...(params.name ? { name: { like: params.name } } : {}),
+        },
+        page: params.page,
+        limit: params.limit,
+      },
+    });
+    if (result.hasMore) hasMore = true;
+
+    for (const project of result.projects) {
+      if (
+        tokenProjectId &&
+        tokenProjectId !== kId0 &&
+        project.id !== tokenProjectId
+      ) {
+        continue;
+      }
+      allProjects.push({
+        id: project.id,
+        name: project.name,
+        description: project.description,
+        orgId: project.orgId,
+        orgName: orgNameById.get(project.orgId) ?? org.name,
+        createdAt: project.createdAt,
+        updatedAt: project.updatedAt,
+      });
+    }
+  }
+
+  return {
+    projects: allProjects,
+    page: params.page ?? 1,
+    limit: params.limit ?? 100,
+    hasMore,
+  };
+}
+
+type ProjectSelectorInput = {
+  projectId?: string;
+  orgName?: string;
+  projectName?: string;
+  project?: string;
+  query?: {
+    projectId?: string;
+  };
+};
+
+async function resolveProjectId(
+  actor: FimidxMcpActor,
+  input: ProjectSelectorInput
+): Promise<string> {
+  const directId = input.projectId ?? input.query?.projectId;
+  if (directId) {
+    return directId;
+  }
+
+  let orgName = input.orgName?.trim() || undefined;
+  let projectName = input.projectName?.trim() || undefined;
+
+  if (input.project?.trim()) {
+    const slug = input.project.trim();
+    const slashIdx = slug.indexOf("/");
+    if (slashIdx !== -1) {
+      orgName = orgName ?? slug.slice(0, slashIdx).trim();
+      projectName = projectName ?? slug.slice(slashIdx + 1).trim();
+    } else {
+      projectName = projectName ?? slug;
+    }
+  }
+
+  if (!projectName) {
+    throw new Error(
+      "A project identifier is required. Provide 'projectId' (or 'query.projectId'), 'orgName' + 'projectName', or 'project' (e.g. \"orgName/projectName\"). Call 'list_projects' to discover available projects."
+    );
+  }
+
+  const { projects } = await listAccessibleProjects(actor, {
+    orgName,
+    name: projectName,
+  });
+
+  if (projects.length === 0) {
+    const targetDesc = orgName ? `${orgName}/${projectName}` : projectName;
+    throw new Error(
+      `No accessible project matched "${targetDesc}". Call 'list_projects' or 'list_orgs' to see available projects and verify spelling.`
+    );
+  }
+
+  const normalizedProject = projectName.toLowerCase();
+  const normalizedOrg = orgName?.toLowerCase();
+  const exactMatches = projects.filter(
+    (p) =>
+      p.name.toLowerCase() === normalizedProject &&
+      (!normalizedOrg || p.orgName.toLowerCase() === normalizedOrg)
+  );
+
+  const candidates = exactMatches.length > 0 ? exactMatches : projects;
+  if (candidates.length === 1) {
+    return candidates[0].id;
+  }
+
+  const formatted = candidates
+    .map((p) => `${p.orgName}/${p.name} (projectId: ${p.id})`)
+    .join(", ");
+  throw new Error(
+    `Multiple projects matched "${orgName ? `${orgName}/${projectName}` : projectName}": ${formatted}. Specify 'projectId' or both 'orgName' and 'projectName' to disambiguate.`
+  );
+}
+
+const mcpListLogsInputShape = {
+  projectId: z
+    .string()
+    .min(1)
+    .optional()
+    .describe(
+      "Exact project ID. Optional if 'orgName'+'projectName', 'project', or 'query.projectId' is provided."
+    ),
+  orgName: z
+    .string()
+    .min(1)
+    .optional()
+    .describe(
+      "Organization name to resolve the project with 'projectName' (alternative to 'projectId')."
+    ),
+  projectName: z
+    .string()
+    .min(1)
+    .optional()
+    .describe(
+      "Project name to resolve (optionally paired with 'orgName'; alternative to 'projectId')."
+    ),
+  project: z
+    .string()
+    .min(1)
+    .optional()
+    .describe(
+      "Project slug shorthand: \"orgName/projectName\" or an unambiguous \"projectName\"."
+    ),
+  since: z
+    .string()
+    .min(2)
+    .optional()
+    .describe(
+      "Relative time-range shorthand applied to top-level 'createdAt', e.g. \"15m\", \"1h\", \"24h\", \"7d\", \"30s\"."
+    ),
+  from: z
+    .union([z.string().min(1), z.number()])
+    .optional()
+    .describe(
+      "Start timestamp (inclusive) applied to top-level 'createdAt'. Accepts ISO-8601 string or epoch ms."
+    ),
+  to: z
+    .union([z.string().min(1), z.number()])
+    .optional()
+    .describe(
+      "End timestamp (inclusive) applied to top-level 'createdAt'. Accepts ISO-8601 string or epoch ms."
+    ),
+  search: z
+    .string()
+    .min(1)
+    .optional()
+    .describe(
+      "Full-text substring search across the log payload ('data') without needing to know indexed field paths first."
+    ),
+  caseSensitive: z
+    .boolean()
+    .optional()
+    .describe(
+      "Whether 'search' is case-sensitive. Defaults to false (case-insensitive)."
+    ),
+  query: z
+    .object({
+      projectId: z
+        .string()
+        .min(1)
+        .optional()
+        .describe(
+          "Exact project ID (backwards-compatible location; optional if top-level project selector is used)."
+        ),
+      id: stringMetaQuerySchema.optional(),
+      createdBy: stringMetaQuerySchema.optional(),
+      createdAt: numberMetaQuerySchema.optional(),
+      logsQuery: objRecordQueryListSchema
+        .optional()
+        .describe(
+          "Structured filters on workspace-specific log payload fields (discover field paths with 'list_log_fields' first). Operators: eq, neq, gt, gte, lt, lte, like, in, not_in, between, exists."
+        ),
+    })
+    .optional()
+    .describe("Structured fimidx logs query object."),
+  page: z
+    .number()
+    .int()
+    .min(1)
+    .optional()
+    .describe("1-based page number. Defaults to 1."),
+  limit: z
+    .number()
+    .int()
+    .min(1)
+    .max(1000)
+    .optional()
+    .describe("Maximum number of logs per page. Defaults to 100."),
+  sort: objSortListSchema
+    .optional()
+    .describe(
+      "Sort order array, e.g. [{ field: \"createdAt\", direction: \"desc\" }]. Defaults to latest-first by 'createdAt' desc."
+    ),
+};
+
+const mcpListLogsInputSchema = z.object(mcpListLogsInputShape);
+
+const mcpListLogFieldsInputShape = {
+  projectId: z
+    .string()
+    .min(1)
+    .optional()
+    .describe(
+      "Exact project ID. Optional if 'orgName'+'projectName', 'project', or 'query.projectId' is provided."
+    ),
+  orgName: z
+    .string()
+    .min(1)
+    .optional()
+    .describe(
+      "Organization name to resolve the project with 'projectName' (alternative to 'projectId')."
+    ),
+  projectName: z
+    .string()
+    .min(1)
+    .optional()
+    .describe(
+      "Project name to resolve (optionally paired with 'orgName'; alternative to 'projectId')."
+    ),
+  project: z
+    .string()
+    .min(1)
+    .optional()
+    .describe(
+      "Project slug shorthand: \"orgName/projectName\" or an unambiguous \"projectName\"."
+    ),
+  query: z
+    .object({
+      projectId: z
+        .string()
+        .min(1)
+        .optional()
+        .describe(
+          "Exact project ID (backwards-compatible location; optional if top-level project selector is used)."
+        ),
+      path: stringMetaQuerySchema
+        .optional()
+        .describe(
+          "Optional filter on field path, e.g. { like: \"error\" } or { eq: \"level\" }."
+        ),
+    })
+    .optional(),
+  page: z
+    .number()
+    .int()
+    .min(1)
+    .optional()
+    .describe("1-based page number. Defaults to 1."),
+  limit: z
+    .number()
+    .int()
+    .min(1)
+    .max(1000)
+    .optional()
+    .describe("Maximum number of fields per page. Defaults to 100."),
+};
+
+const mcpListLogFieldsInputSchema = z.object(mcpListLogFieldsInputShape);
+
 export function createFimidxMcpServer(actor: FimidxMcpActor) {
   const server = new McpServer({ name: "fimidx", version: "1.0.0" });
 
   server.registerTool(
-    "list_logs",
+    "whoami",
     {
       description:
-        "List logs for a project. Supports the same query, sorting, and pagination filters as the fimidx logs API. Requires log:read permission on the project.",
-      inputSchema: getLogsSchema.shape,
+        "Inspect the current fimidx MCP client token, its org/project scope, accessible projects, and granted permissions (such as log:read). Call this first when troubleshooting permission errors or orienting in a workspace.",
+      annotations: kReadOnlyAnnotations,
+      inputSchema: {},
+    },
+    async () => {
+      auditTool(actor, "whoami");
+      try {
+        const [{ orgs }, { projects }, permissionsResult] = await Promise.all([
+          listAccessibleOrgs(actor),
+          listAccessibleProjects(actor),
+          getPermissions({
+            args: {
+              query: {
+                // Same scoping as requirePermissionForClientToken.
+                projectId: actor.clientToken.projectId,
+                groupId: { eq: actor.clientToken.groupId },
+                entity: { eq: actor.clientToken.id },
+              },
+              limit: 200,
+            },
+          }),
+        ]);
+
+        const isOrgScoped =
+          !actor.clientToken.projectId || actor.clientToken.projectId === kId0;
+
+        const permissions = permissionsResult.permissions.map((perm) => ({
+          action: perm.action,
+          target: perm.target,
+          granted: perm.granted ?? true,
+        }));
+
+        const hasLogRead = permissions.some(
+          (p) =>
+            p.granted &&
+            (p.action === kFimidxPermissions.log.read ||
+              p.action === kFimidxPermissions.wildcard)
+        );
+
+        return textResult({
+          token: {
+            id: actor.clientToken.id,
+            name: actor.clientToken.name ?? null,
+            description: actor.clientToken.description ?? null,
+            scope: isOrgScoped ? "org" : "project",
+            orgId: actor.clientToken.groupId,
+            projectId: isOrgScoped ? null : actor.clientToken.projectId,
+          },
+          org: orgs[0] ?? null,
+          accessibleProjects: projects.map((p) => ({
+            id: p.id,
+            name: p.name,
+            orgId: p.orgId,
+            orgName: p.orgName,
+          })),
+          permissions,
+          hasLogRead,
+        });
+      } catch (error) {
+        return errorResult(error);
+      }
+    }
+  );
+
+  server.registerTool(
+    "list_orgs",
+    {
+      description:
+        "List organizations accessible to the current MCP token, optionally filtered by name. Use this to discover organization IDs and names before calling 'list_projects'.",
+      annotations: kReadOnlyAnnotations,
+      inputSchema: {
+        name: z
+          .string()
+          .min(1)
+          .optional()
+          .describe("Optional case-insensitive substring filter on org name."),
+        page: z
+          .number()
+          .int()
+          .min(1)
+          .optional()
+          .describe("1-based page number. Defaults to 1."),
+        limit: z
+          .number()
+          .int()
+          .min(1)
+          .max(1000)
+          .optional()
+          .describe("Maximum number of orgs per page. Defaults to 100."),
+      },
     },
     async (args) => {
-      auditTool(actor, "list_logs");
+      auditTool(actor, "list_orgs");
       try {
-        const input = getLogsSchema.parse(args);
-        await requireLogRead(actor, input.query.projectId);
-        return textResult(await getLogs({ args: input }));
+        return textResult(await listAccessibleOrgs(actor, args));
+      } catch (error) {
+        return errorResult(error);
+      }
+    }
+  );
+
+  server.registerTool(
+    "list_projects",
+    {
+      description:
+        "List projects accessible to the current MCP token. Supports filtering by orgId, orgName, and/or project name (matching across all accessible orgs when org filters are omitted). Each returned project includes its orgId and orgName.",
+      annotations: kReadOnlyAnnotations,
+      inputSchema: {
+        orgId: z
+          .string()
+          .min(1)
+          .optional()
+          .describe("Optional exact organization ID to filter projects by."),
+        orgName: z
+          .string()
+          .min(1)
+          .optional()
+          .describe(
+            "Optional organization name substring filter (case-insensitive)."
+          ),
+        name: z
+          .string()
+          .min(1)
+          .optional()
+          .describe(
+            "Optional project name substring filter (case-insensitive). Searches across all accessible orgs when orgId/orgName are omitted."
+          ),
+        page: z
+          .number()
+          .int()
+          .min(1)
+          .optional()
+          .describe("1-based page number. Defaults to 1."),
+        limit: z
+          .number()
+          .int()
+          .min(1)
+          .max(1000)
+          .optional()
+          .describe("Maximum number of projects per page. Defaults to 100."),
+      },
+    },
+    async (args) => {
+      auditTool(actor, "list_projects");
+      try {
+        return textResult(await listAccessibleProjects(actor, args));
       } catch (error) {
         return errorResult(error);
       }
@@ -66,15 +675,97 @@ export function createFimidxMcpServer(actor: FimidxMcpActor) {
     "list_log_fields",
     {
       description:
-        "List indexed log fields for a project, optionally filtered by path. Requires log:read permission on the project.",
-      inputSchema: getLogFieldsSchema.shape,
+        "List indexed log field paths and types for a project. Call this before building structured 'logsQuery' filters in 'list_logs', because each workspace defines its own log schema (e.g. 'level' vs 'severity', 'message' vs 'msg'). Accepts projectId, orgName + projectName, or project slug (\"orgName/projectName\"). Requires log:read permission.",
+      annotations: kReadOnlyAnnotations,
+      inputSchema: mcpListLogFieldsInputShape,
     },
     async (args) => {
       auditTool(actor, "list_log_fields");
       try {
-        const input = getLogFieldsSchema.parse(args);
-        await requireLogRead(actor, input.query.projectId);
+        const parsed = mcpListLogFieldsInputSchema.parse(args);
+        const projectId = await resolveProjectId(actor, parsed);
+        await requireLogRead(actor, projectId);
+        const input = getLogFieldsSchema.parse({
+          query: {
+            projectId,
+            path: parsed.query?.path,
+          },
+          page: parsed.page,
+          limit: parsed.limit,
+        });
         return textResult(await getLogFields({ args: input }));
+      } catch (error) {
+        return errorResult(error);
+      }
+    }
+  );
+
+  server.registerTool(
+    "list_logs",
+    {
+      description: [
+        "List and search logs for a project (latest-first by default). Requires log:read permission.",
+        "",
+        "Recommended workflow:",
+        "1. Discover the target project with 'list_projects' (or 'whoami' if troubleshooting access).",
+        "2. For structured filtering, call 'list_log_fields' first to inspect the workspace's actual field paths and types (not every workspace uses the same field names).",
+        "3. Call 'list_logs' using projectId, orgName + projectName, or project slug (\"orgName/projectName\").",
+        "",
+        "Quick investigation shortcuts:",
+        "- Time range: pass top-level 'since' (e.g. \"15m\", \"1h\", \"24h\", \"7d\") or 'from'/'to' (ISO-8601 or epoch ms) to filter on top-level 'createdAt'.",
+        "- Full-text search: pass top-level 'search' (and optional 'caseSensitive') to match across log payloads without knowing field paths first.",
+        "- Default sort: results are sorted newest-first ([{ field: \"createdAt\", direction: \"desc\" }]) unless 'sort' is provided.",
+        "",
+        "Structured query schema (query.logsQuery):",
+        "- Array of filter items: { op, field, value }",
+        "- Supported ops: eq, neq, gt, gte, lt, lte, like (optional caseSensitive), in, not_in, between ([min, max]), exists (boolean).",
+      ].join("\n"),
+      annotations: kReadOnlyAnnotations,
+      inputSchema: mcpListLogsInputShape,
+    },
+    async (args) => {
+      auditTool(actor, "list_logs");
+      try {
+        const parsed = mcpListLogsInputSchema.parse(args);
+        const projectId = await resolveProjectId(actor, parsed);
+        await requireLogRead(actor, projectId);
+
+        const createdAt = buildCreatedAtQuery({
+          since: parsed.since,
+          from: parsed.from,
+          to: parsed.to,
+          existing: parsed.query?.createdAt,
+        });
+
+        const sort = parsed.sort ?? [
+          { field: "createdAt", direction: "desc" as const },
+        ];
+
+        const input = getLogsSchema.parse({
+          query: {
+            projectId,
+            id: parsed.query?.id,
+            createdBy: parsed.query?.createdBy,
+            createdAt,
+            logsQuery: parsed.query?.logsQuery,
+          },
+          page: parsed.page,
+          limit: parsed.limit,
+          sort,
+        });
+
+        const result = await getLogs({ args: input });
+        if (parsed.search) {
+          const caseSensitive = parsed.caseSensitive ?? false;
+          return textResult({
+            ...result,
+            logs: result.logs.filter((log) =>
+              matchesLogSearch(log, parsed.search!, caseSensitive)
+            ),
+          });
+        }
+
+        return textResult(result);
       } catch (error) {
         return errorResult(error);
       }
@@ -85,10 +776,21 @@ export function createFimidxMcpServer(actor: FimidxMcpActor) {
     "report_issue",
     {
       description:
-        "Report a fimidx product issue for follow-up. Requires CHOREBUDDY_API_TOKEN and CHOREBUDDY_LIST_ID server configuration.",
+        "Report a fimidx product or MCP tool issue for follow-up. Use this when a fimidx API/MCP capability is broken or missing. Requires CHOREBUDDY_API_TOKEN and CHOREBUDDY_LIST_ID server configuration.",
+      annotations: kReportIssueAnnotations,
       inputSchema: {
-        title: z.string().trim().min(3).max(160),
-        details: z.string().trim().min(10).max(10_000),
+        title: z
+          .string()
+          .trim()
+          .min(3)
+          .max(160)
+          .describe("Short summary of the issue."),
+        details: z
+          .string()
+          .trim()
+          .min(10)
+          .max(10_000)
+          .describe("Detailed reproduction steps, expected vs actual behavior."),
       },
     },
     async ({ title, details }) => {

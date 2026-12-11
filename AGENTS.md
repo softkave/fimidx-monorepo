@@ -10,6 +10,7 @@ fimidx provides dx utils for building and managing web applications. It provides
 - Generate UUID identifiers with UUID v7 from the `uuid` package (`import {v7 as uuidv7} from 'uuid'`). Use the generated UUID as-is for correlation IDs; prefix resource IDs with their resource type using `prefixObjId` from `/fimidx-core/src/definitions/obj.ts`.
 - Do not use Mongo's `_id`; use the `id` field on every collection.
 - For UI work, use existing shadcn/ui components wherever they fit; compose or extend them before building custom UI.
+- When adding new implementations or features to fimidx, consider whether MCP support should also be added or updated (e.g. exposing or extending tools in `ixtb-nextjs/src/lib/serverHelpers/mcp/tools.ts`, enforcing appropriate permissions, and writing clear agent-facing tool descriptions and workflows).
 
 ## Architecture
 

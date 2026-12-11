@@ -3,6 +3,7 @@ import { z } from "zod";
 import type { FieldType } from "../common/indexer.js";
 import {
   inputObjRecordArraySchema,
+  numberMetaQuerySchema,
   objRecordQueryListSchema,
   objSortListSchema,
   stringMetaQuerySchema,
@@ -39,6 +40,7 @@ export const logQuerySchema = z.object({
   projectId: z.string().min(1),
   id: stringMetaQuerySchema.optional(),
   createdBy: stringMetaQuerySchema.optional(),
+  createdAt: numberMetaQuerySchema.optional(),
   logsQuery: objRecordQueryListSchema.optional(),
 });
 

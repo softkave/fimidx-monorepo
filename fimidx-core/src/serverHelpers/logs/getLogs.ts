@@ -10,7 +10,7 @@ import { objToLog } from "./objToLog.js";
 export function getLogsObjQuery(params: { args: GetLogsEndpointArgs }) {
   const { args } = params;
   const { query } = args;
-  const { projectId, id, createdBy, logsQuery } = query;
+  const { projectId, id, createdBy, createdAt, logsQuery } = query;
 
   const objQuery: IObjQuery = {
     recordQuery: logsQuery,
@@ -18,6 +18,7 @@ export function getLogsObjQuery(params: { args: GetLogsEndpointArgs }) {
       ...(projectId ? { projectId: { eq: projectId } } : {}),
       id,
       createdBy,
+      createdAt,
     },
   };
 

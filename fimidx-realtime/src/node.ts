@@ -252,7 +252,7 @@ export class RealtimeNode {
     this.adminPort = uWS.us_socket_local_port(this.adminListenSocket);
 
     this.timers.push(
-      setInterval(() => this.recheckAll("interval"), kRealtimeLimits.grantRecheckIntervalMs),
+      setInterval(() => this.recheckAll("interval"), this.config.grantRecheckIntervalMs),
       setInterval(() => void this.renewSlots(), 30_000),
       setInterval(() => this.upgradesByIp.clear(), 10_000)
     );
@@ -693,7 +693,7 @@ export class RealtimeNode {
   private setIdentity(conn: Connection, identity: Identity) {
     conn.identity = identity;
     clearTimeout(conn.expiryTimer);
-    const closeAt = identity.expiresAt + kRealtimeLimits.clockSkewSec * 1000;
+    const closeAt = identity.expiresAt + this.config.tokenExpiryGraceMs;
     conn.expiryTimer = setTimeout(() => {
       this.metrics.inc("realtime_token_expirations_total");
       this.closeConnection(conn, kRealtimeCloseCodes.tokenExpired, "token expired");

@@ -13,6 +13,14 @@ checkout. Each phase is a stacked branch created from the previous phase tip.
 | ------------------- | ----------------------------------------- |
 | `feat/realtime-p0`  | `main` @ `c45f31ee372fae43401d49bdded321829039a523` |
 | `feat/realtime-p1a` | `feat/realtime-p0` @ `6dfae93`            |
+| `feat/realtime-p1b` | `feat/realtime-p1a` @ `bcec30e`           |
+
+## Fixed along the way
+
+- `getObjModel()` recompiled the Mongoose model on every call, which started
+  a background index build each time. About 25 `createDefaultStorage()` calls
+  exhausted the Mongo pool (`maxPoolSize: 25`) and later queries waited
+  forever. It now reuses the model registered on the connection.
 
 ## Known pre-existing test failures
 

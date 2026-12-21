@@ -57,6 +57,10 @@ export function getRealtimeNodeConfig(
     idleTimeoutSec: parsed.REALTIME_IDLE_TIMEOUT_SEC,
     maxBackpressureBytes: parsed.REALTIME_MAX_BACKPRESSURE_BYTES,
     authTimeoutMs: kRealtimeLimits.authTimeoutMs as number,
+    /** Connections close this long after token `exp` (clock-skew allowance). */
+    tokenExpiryGraceMs: (kRealtimeLimits.clockSkewSec * 1000) as number,
+    grantRecheckIntervalMs: kRealtimeLimits.grantRecheckIntervalMs as number,
+    policyCacheTtlMs: kRealtimeLimits.policyCacheTtlMs as number,
     limits: {
       maxUnauthenticatedPerNode: parsed.REALTIME_MAX_UNAUTHENTICATED_PER_NODE,
       maxUnauthenticatedPerIp: parsed.REALTIME_MAX_UNAUTHENTICATED_PER_IP,

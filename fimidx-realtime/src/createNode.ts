@@ -48,7 +48,8 @@ export async function createRealtimeNode(options: CreateRealtimeNodeOptions = {}
     subscriber,
     keys,
     policy: new RealtimePolicyCache(
-      options.policyLoader ?? createStorageRealtimePolicyLoader()
+      options.policyLoader ?? createStorageRealtimePolicyLoader(),
+      { ttlMs: config.policyCacheTtlMs }
     ),
     revocations: new RealtimeRevocations(redis, keys),
     logger,

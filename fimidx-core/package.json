@@ -20,6 +20,11 @@
       "import": "./dist/db/*.js",
       "default": "./dist/db/*.js"
     },
+    "./storage/*": {
+      "types": "./dist/storage/*.d.ts",
+      "import": "./dist/storage/*.js",
+      "default": "./dist/storage/*.js"
+    },
     "./realtime/*": {
       "types": "./dist/realtime/*.d.ts",
       "import": "./dist/realtime/*.js",

@@ -1,5 +1,5 @@
 import assert from "assert";
-import { createConnection, Schema } from "mongoose";
+import { createConnection, Schema, type Model } from "mongoose";
 import { getMongoConfig } from "../common/serviceConfig.js";
 import type { IObj } from "../definitions/obj.js";
 
@@ -76,8 +76,13 @@ export const objSchema = new Schema<IObj>({
 const modelName = "obj";
 const collectionName = "objs";
 
-export function getObjModel() {
+export function getObjModel(): Model<IObj> {
   const { connection } = getMongoConnection();
-  const model = connection.model<IObj>(modelName, objSchema, collectionName);
-  return model;
+  // Recompiling per call starts a background index build each time; enough
+  // of those in flight exhausts the connection pool and stalls every query.
+  const existing = connection.models[modelName];
+  if (existing) {
+    return existing as Model<IObj>;
+  }
+  return connection.model<IObj>(modelName, objSchema, collectionName);
 }

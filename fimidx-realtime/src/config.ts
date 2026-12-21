@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { kRealtimeLimits } from "fimidx-core/definitions/realtime";
+import { kRealtimeConnectionLeaseMs } from "fimidx-core/realtime/limits";
 import { z } from "zod";
 
 const intFromEnv = (fallback: number) =>
@@ -33,6 +34,10 @@ const envSchema = z.object({
     .refine((v) => v >= 8 && v % 4 === 0, "Must be >= 8 and divisible by 4")
     .default(32),
   REALTIME_DRAIN_BATCH_SIZE: intFromEnv(500),
+  /** Close sockets if Redis stays unavailable this long. */
+  REALTIME_REDIS_OUTAGE_CLOSE_MS: intFromEnv(kRealtimeLimits.redisOutageCloseMs),
+  /** Connection-slot lease; a crashed node's slots free after this. */
+  REALTIME_CONNECTION_LEASE_MS: intFromEnv(kRealtimeConnectionLeaseMs),
   REALTIME_DRAIN_BATCH_INTERVAL_MS: intFromEnv(200),
 });
 
@@ -63,6 +68,8 @@ export function getRealtimeNodeConfig(
     tokenExpiryGraceMs: (kRealtimeLimits.clockSkewSec * 1000) as number,
     grantRecheckIntervalMs: kRealtimeLimits.grantRecheckIntervalMs as number,
     policyCacheTtlMs: kRealtimeLimits.policyCacheTtlMs as number,
+    redisOutageCloseMs: parsed.REALTIME_REDIS_OUTAGE_CLOSE_MS,
+    connectionLeaseMs: parsed.REALTIME_CONNECTION_LEASE_MS,
     limits: {
       maxUnauthenticatedPerNode: parsed.REALTIME_MAX_UNAUTHENTICATED_PER_NODE,
       maxUnauthenticatedPerIp: parsed.REALTIME_MAX_UNAUTHENTICATED_PER_IP,

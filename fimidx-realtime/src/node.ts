@@ -159,6 +159,7 @@ export class RealtimeNode {
   private controlSubscribed = false;
   private outageTimer?: NodeJS.Timeout;
   private everHealthy = false;
+  private redisRttMs = 0;
 
   port = 0;
   adminPort = 0;
@@ -186,6 +187,9 @@ export class RealtimeNode {
     );
     this.metrics.gauge("realtime_ready", "1 when accepting traffic", () =>
       this.isReady() ? 1 : 0
+    );
+    this.metrics.gauge("realtime_redis_rtt_seconds", "Last Redis PING round trip", () =>
+      this.redisRttMs / 1000
     );
   }
 
@@ -255,7 +259,8 @@ export class RealtimeNode {
 
     this.timers.push(
       setInterval(() => this.recheckAll("interval"), this.config.grantRecheckIntervalMs),
-      setInterval(() => void this.renewSlots(), 30_000),
+      setInterval(() => void this.renewSlots(), this.config.connectionLeaseMs / 3),
+      setInterval(() => void this.pingRedis(), 5_000),
       setInterval(() => this.upgradesByIp.clear(), 10_000)
     );
     for (const timer of this.timers) timer.unref();
@@ -312,6 +317,17 @@ export class RealtimeNode {
 
   // --- Redis health ---
 
+  private async pingRedis() {
+    if (this.redis.status !== "ready") return;
+    const started = performance.now();
+    try {
+      await this.redis.ping();
+      this.redisRttMs = performance.now() - started;
+    } catch {
+      this.metrics.inc("realtime_redis_ping_failures_total");
+    }
+  }
+
   private watchRedis() {
     for (const client of [this.redis, this.subscriber]) {
       client.on("ready", () => this.updateRedisHealth());
@@ -343,7 +359,7 @@ export class RealtimeNode {
             this.closeConnection(conn, kRealtimeCloseCodes.serviceRestart, "redis unavailable");
           }
         }
-      }, kRealtimeLimits.redisOutageCloseMs);
+      }, this.config.redisOutageCloseMs);
       return;
     }
 
@@ -626,6 +642,7 @@ export class RealtimeNode {
         admitted = await acquireRealtimeConnectionSlot(this.ctx, {
           ...slot,
           connectionId: conn.id,
+          leaseMs: this.config.connectionLeaseMs,
         });
       } catch {
         return this.closeConnection(conn, kRealtimeCloseCodes.serviceRestart, "unavailable");
@@ -1290,7 +1307,9 @@ export class RealtimeNode {
     }
 
     try {
-      await renewRealtimeConnectionSlots(this.ctx, slots);
+      await renewRealtimeConnectionSlots(this.ctx, slots, {
+        leaseMs: this.config.connectionLeaseMs,
+      });
     } catch (error) {
       if (this.sample("renew-slots")) {
         this.logger.warn("Failed to renew connection slots", { error });

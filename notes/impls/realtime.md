@@ -74,3 +74,39 @@ cd fimidx-core && pnpm check:deps
 - Client events may not start with `server.` or `fimidx.`; those names are
   reserved for backend publishes.
 - Sequences and epochs are strings. Ephemeral messages have no `seq`.
+
+## Running a node
+
+- Admin port: `/livez` (process up), `/readyz` (503 while draining, before the
+  control channel is subscribed, or while either Redis connection is down) and
+  `/metrics` (Prometheus text; labels never carry project, room, user or
+  connection IDs).
+- SIGTERM/SIGINT drain: stop listening, become unready, close sockets with
+  1012 in jittered batches (`REALTIME_DRAIN_BATCH_SIZE`,
+  `REALTIME_DRAIN_BATCH_INTERVAL_MS`), release connection slots, exit 0.
+- Redis outage: the node becomes unready at once. If Redis is still down after
+  `REALTIME_REDIS_OUTAGE_CLOSE_MS` (10s), sockets close with 1012. On recovery
+  it drops cached policy, rechecks every connection (applying revocations it
+  missed) and sends `resync_required {reason: "redis-recovered"}` to every
+  member, because room messages during the outage were lost.
+- Crashes: per-user and per-project connection slots are Redis leases renewed
+  every third of `REALTIME_CONNECTION_LEASE_MS` (90s), so a dead node's slots
+  free themselves within one lease.
+
+### Limits
+
+| Limit | Scope | Env (default) | On breach |
+| --- | --- | --- | --- |
+| Upgrades per IP per 10s | node | `REALTIME_UPGRADES_PER_IP_PER_10S` (60) | HTTP 429 |
+| Connections | node | `REALTIME_MAX_CONNECTIONS_PER_NODE` (50k) | HTTP 503 |
+| Unauthenticated sockets | node, IP | `REALTIME_MAX_UNAUTHENTICATED_PER_NODE`/`_PER_IP` | HTTP 429 |
+| Connections | user, project (Redis) | `REALTIME_MAX_CONNECTIONS_PER_USER`/`_PER_PROJECT` | close 4429 |
+| Inbound bytes/s | connection | `REALTIME_CONNECTION_BYTES_PER_SEC` (1 MiB, 2x burst) | frame dropped, one `rate_limited` error per second |
+| Publishes/s | connection, per rule | rule `publishRatePerSec` | `rate_limited` error with `retryAfterMs` |
+| Messages/s and bytes/s | user, project (Redis, atomic) | `REALTIME_USER_MESSAGES_PER_SEC`, `REALTIME_USER_BYTES_PER_SEC`, `REALTIME_PROJECT_MESSAGES_PER_SEC`, `REALTIME_PROJECT_BYTES_PER_SEC` | `rate_limited` error with `retryAfterMs` |
+| Pending frames | connection | 64 | close 4429 |
+| Rooms | connection | 100 | `room_limit` error |
+| Outbound buffer | connection | `REALTIME_MAX_BACKPRESSURE_BYTES` (1 MiB) | uWS closes the slow consumer |
+
+User and project buckets are consumed in one Lua call, all-or-nothing, so a
+denial by one doesn't spend the others.

@@ -211,6 +211,11 @@ the oplog), then rerun `pnpm check:deps`.
 
 ## Running a node
 
+Alerts, measured capacity, chaos coverage and incident runbooks are in
+[realtime-operations.md](./realtime-operations.md); the Prometheus rules are
+`fimidx-realtime/ops/alerts.yml`. `realtime_event_loop_lag_seconds` is the p99
+of the last 10 seconds, not of the process lifetime.
+
 - Admin port: `/livez` (process up), `/readyz` (503 while draining, before the
   control channel is subscribed, or while either Redis connection is down) and
   `/metrics` (Prometheus text; labels never carry project, room, user or

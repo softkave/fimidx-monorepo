@@ -67,7 +67,7 @@ export async function spawnRealtimeNode(env: NodeJS.ProcessEnv = {}) {
     child,
     output: () => output,
     async stop(signal: NodeJS.Signals = "SIGTERM") {
-      if (child.exitCode !== null) return child.exitCode;
+      if (child.exitCode !== null || child.signalCode !== null) return child.exitCode;
       const exited = new Promise<number | null>((resolve) => child.once("exit", resolve));
       child.kill(signal);
       return exited;

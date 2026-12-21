@@ -127,6 +127,7 @@ export function makeErrorFrame(params: {
   message: string;
   id?: string;
   room?: string;
+  retryAfterMs?: number;
 }): Extract<RealtimeServerFrame, { op: "error" }> {
   return {
     op: "error",
@@ -135,6 +136,9 @@ export function makeErrorFrame(params: {
     retryable: kRealtimeRetryableErrors.has(params.code),
     ...(params.id ? { id: params.id } : {}),
     ...(params.room ? { room: params.room } : {}),
+    ...(params.retryAfterMs !== undefined
+      ? { retryAfterMs: Math.max(0, Math.ceil(params.retryAfterMs)) }
+      : {}),
   };
 }
 

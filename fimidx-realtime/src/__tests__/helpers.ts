@@ -16,10 +16,17 @@ import { silentLogger } from "../logger.js";
 export type TestNode = Awaited<ReturnType<typeof startTestNode>>;
 
 export async function startTestNode(
-  config: Partial<RealtimeNodeConfig> = {}
+  config: Partial<RealtimeNodeConfig> = {},
+  env: Record<string, string> = {}
 ) {
   const created = await createRealtimeNode({
-    env: { ...process.env, REALTIME_HOST: "127.0.0.1", REALTIME_PORT: "0", REALTIME_ADMIN_PORT: "0" },
+    env: {
+      ...process.env,
+      ...env,
+      REALTIME_HOST: "127.0.0.1",
+      REALTIME_PORT: "0",
+      REALTIME_ADMIN_PORT: "0",
+    },
     config,
     logger: silentLogger,
   });
@@ -40,6 +47,11 @@ export interface TestClient {
     predicate?: (frame: Extract<RealtimeServerFrame, { op: T }>) => boolean,
     timeoutMs?: number
   ): Promise<Extract<RealtimeServerFrame, { op: T }>>;
+  /** The `ack` or `error` answering request `id`. */
+  waitForReply(
+    id: string,
+    timeoutMs?: number
+  ): Promise<Extract<RealtimeServerFrame, { op: "ack" | "error" }>>;
   closed: Promise<{ code: number; reason: string }>;
   close(): void;
 }
@@ -95,6 +107,30 @@ export function connect(
         const timer = setTimeout(() => {
           listeners.delete(check);
           reject(new Error(`Timed out waiting for ${op}; got ${JSON.stringify(frames)}`));
+        }, timeoutMs);
+        listeners.add(check);
+        check();
+      });
+    },
+    waitForReply(id, timeoutMs = 5_000) {
+      return new Promise((resolve, reject) => {
+        const check = () => {
+          const index = frames.findIndex(
+            (f) => (f.op === "ack" || f.op === "error") && f.id === id
+          );
+          if (index >= 0) {
+            listeners.delete(check);
+            clearTimeout(timer);
+            resolve(frames.splice(index, 1)[0] as never);
+          } else if (ws.readyState === WebSocket.CLOSED) {
+            listeners.delete(check);
+            clearTimeout(timer);
+            reject(new Error(`Closed while waiting for reply ${id}; got ${JSON.stringify(frames)}`));
+          }
+        };
+        const timer = setTimeout(() => {
+          listeners.delete(check);
+          reject(new Error(`Timed out waiting for reply ${id}; got ${JSON.stringify(frames)}`));
         }, timeoutMs);
         listeners.add(check);
         check();

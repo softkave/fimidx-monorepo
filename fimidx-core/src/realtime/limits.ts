@@ -60,6 +60,85 @@ export async function consumeRealtimeRate(
 }
 
 /**
+ * Several token buckets consumed all-or-nothing, so a denial by one bucket
+ * doesn't spend tokens from the others. KEYS: one hash per bucket.
+ * ARGV: nowMs, then (rate, burst, cost) per bucket.
+ * Returns {allowed, retryAfterMs, deniedIndex (1-based, 0 when allowed)}.
+ * A single message larger than the burst is admitted from a full bucket.
+ */
+const kMultiTokenBucketScript = `
+local now = tonumber(ARGV[1])
+local state = {}
+for i = 1, #KEYS do
+  local rate = tonumber(ARGV[2 + (i - 1) * 3])
+  local burst = tonumber(ARGV[3 + (i - 1) * 3])
+  local cost = tonumber(ARGV[4 + (i - 1) * 3])
+  if cost > burst then burst = cost end
+  local saved = redis.call("HMGET", KEYS[i], "t", "ts")
+  local tokens = tonumber(saved[1])
+  local ts = tonumber(saved[2])
+  if not tokens then tokens = burst; ts = now end
+  if now > ts then
+    tokens = math.min(burst, tokens + (now - ts) * rate / 1000)
+    ts = now
+  end
+  if tokens < cost then
+    return {0, math.ceil((cost - tokens) * 1000 / rate), i}
+  end
+  state[i] = {tokens - cost, ts, math.ceil(burst * 1000 / rate) + 1000}
+end
+for i = 1, #KEYS do
+  redis.call("HSET", KEYS[i], "t", tostring(state[i][1]), "ts", tostring(state[i][2]))
+  redis.call("PEXPIRE", KEYS[i], state[i][3])
+end
+return {1, 0, 0}`;
+
+export interface RealtimeRateBucket {
+  scope: string;
+  id: string;
+  ratePerSec: number;
+  burst?: number;
+  cost?: number;
+}
+
+export interface RealtimeMultiRateLimitResult extends RealtimeRateLimitResult {
+  /** The bucket that denied the request. */
+  deniedScope?: string;
+}
+
+/** One round trip for every distributed limit on a request. */
+export async function consumeRealtimeRates(
+  ctx: { redis: Redis; keys: RealtimeRedisKeys },
+  buckets: RealtimeRateBucket[],
+  nowMs = Date.now()
+): Promise<RealtimeMultiRateLimitResult> {
+  if (!buckets.length) {
+    return { allowed: true, retryAfterMs: 0 };
+  }
+
+  const args: string[] = [String(nowMs)];
+  for (const bucket of buckets) {
+    args.push(
+      String(bucket.ratePerSec),
+      String(bucket.burst ?? Math.max(1, bucket.ratePerSec)),
+      String(bucket.cost ?? 1)
+    );
+  }
+
+  const [allowed, retry, deniedIndex] = (await ctx.redis.eval(
+    kMultiTokenBucketScript,
+    buckets.length,
+    ...buckets.map((bucket) => ctx.keys.rateLimit(bucket.scope, bucket.id)),
+    ...args
+  )) as [number, number, number];
+  return {
+    allowed: allowed === 1,
+    retryAfterMs: retry,
+    ...(deniedIndex > 0 ? { deniedScope: buckets[deniedIndex - 1].scope } : {}),
+  };
+}
+
+/**
  * In-process token bucket for limits that only one node enforces (per
  * connection), avoiding a Redis round trip per message.
  */

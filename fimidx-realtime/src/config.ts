@@ -24,6 +24,8 @@ const envSchema = z.object({
   REALTIME_PROJECT_MESSAGES_PER_SEC: intFromEnv(2_000),
   REALTIME_USER_MESSAGES_PER_SEC: intFromEnv(100),
   REALTIME_CONNECTION_BYTES_PER_SEC: intFromEnv(1024 * 1024),
+  REALTIME_USER_BYTES_PER_SEC: intFromEnv(2 * 1024 * 1024),
+  REALTIME_PROJECT_BYTES_PER_SEC: intFromEnv(64 * 1024 * 1024),
   REALTIME_MAX_BACKPRESSURE_BYTES: intFromEnv(1024 * 1024),
   REALTIME_IDLE_TIMEOUT_SEC: z.coerce
     .number()
@@ -71,6 +73,8 @@ export function getRealtimeNodeConfig(
       projectMessagesPerSec: parsed.REALTIME_PROJECT_MESSAGES_PER_SEC,
       userMessagesPerSec: parsed.REALTIME_USER_MESSAGES_PER_SEC,
       connectionBytesPerSec: parsed.REALTIME_CONNECTION_BYTES_PER_SEC,
+      userBytesPerSec: parsed.REALTIME_USER_BYTES_PER_SEC,
+      projectBytesPerSec: parsed.REALTIME_PROJECT_BYTES_PER_SEC,
     },
     drain: {
       batchSize: parsed.REALTIME_DRAIN_BATCH_SIZE,

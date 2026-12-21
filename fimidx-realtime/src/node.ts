@@ -33,7 +33,7 @@ import {
 } from "fimidx-core/realtime/control";
 import {
   acquireRealtimeConnectionSlot,
-  consumeRealtimeRate,
+  consumeRealtimeRates,
   LocalTokenBucket,
   releaseRealtimeConnectionSlot,
   renewRealtimeConnectionSlots,
@@ -92,6 +92,8 @@ interface Connection {
   nextIndex: number;
   publishBuckets: Map<string, LocalTokenBucket>;
   bytesBucket: LocalTokenBucket;
+  /** Rate-limit errors for dropped inbound frames are throttled to one per second. */
+  lastBytesErrorAt: number;
   /** Serializes async frame handling so ops apply in arrival order. */
   queue: Promise<void>;
   queued: number;
@@ -436,6 +438,7 @@ export class RealtimeNode {
         limits.connectionBytesPerSec,
         limits.connectionBytesPerSec * 2
       ),
+      lastBytesErrorAt: 0,
       queue: Promise.resolve(),
       queued: 0,
       holdsUnauthenticatedSlot: true,
@@ -535,11 +538,16 @@ export class RealtimeNode {
       return;
     }
 
-    if (!conn.bytesBucket.consume(message.byteLength).allowed) {
+    const bytes = conn.bytesBucket.consume(message.byteLength);
+    if (!bytes.allowed) {
       this.metrics.inc("realtime_rate_limited_total", { scope: "connection_bytes" });
+      const now = Date.now();
+      if (now - conn.lastBytesErrorAt < 1_000) return;
+      conn.lastBytesErrorAt = now;
       return this.send(conn, makeErrorFrame({
         code: kRealtimeErrorCodes.rateLimited,
         message: "Too many bytes per second",
+        retryAfterMs: bytes.retryAfterMs,
       }));
     }
 
@@ -876,7 +884,8 @@ export class RealtimeNode {
     }
 
     const rule = decision.rule;
-    if (payloadByteLength(frame.data) > rule.maxPayloadBytes) {
+    const payloadBytes = payloadByteLength(frame.data);
+    if (payloadBytes > rule.maxPayloadBytes) {
       return this.sendError(conn, kRealtimeErrorCodes.payloadTooLarge, `Payload exceeds ${rule.maxPayloadBytes} bytes`, frame.id, frame.room);
     }
 
@@ -888,29 +897,23 @@ export class RealtimeNode {
       bucket.setRate(rule.publishRatePerSec);
     }
 
-    if (!bucket.consume().allowed) {
+    const local = bucket.consume();
+    if (!local.allowed) {
       this.metrics.inc("realtime_rate_limited_total", { scope: "connection_publish" });
-      return this.sendError(conn, kRealtimeErrorCodes.rateLimited, "Publishing too fast", frame.id, frame.room);
+      return this.sendError(conn, kRealtimeErrorCodes.rateLimited, "Publishing too fast", frame.id, frame.room, local.retryAfterMs);
     }
 
     const { limits } = this.config;
-    const [user, project] = await Promise.all([
-      consumeRealtimeRate(this.ctx, {
-        scope: "user",
-        id: `${claims.pid}:${claims.sub}`,
-        ratePerSec: limits.userMessagesPerSec,
-      }),
-      consumeRealtimeRate(this.ctx, {
-        scope: "project",
-        id: claims.pid,
-        ratePerSec: limits.projectMessagesPerSec,
-      }),
+    const userId = `${claims.pid}:${claims.sub}`;
+    const rate = await consumeRealtimeRates(this.ctx, [
+      { scope: "user_messages", id: userId, ratePerSec: limits.userMessagesPerSec },
+      { scope: "user_bytes", id: userId, ratePerSec: limits.userBytesPerSec, cost: payloadBytes },
+      { scope: "project_messages", id: claims.pid, ratePerSec: limits.projectMessagesPerSec },
+      { scope: "project_bytes", id: claims.pid, ratePerSec: limits.projectBytesPerSec, cost: payloadBytes },
     ]);
-    if (!user.allowed || !project.allowed) {
-      this.metrics.inc("realtime_rate_limited_total", {
-        scope: user.allowed ? "project_publish" : "user_publish",
-      });
-      return this.sendError(conn, kRealtimeErrorCodes.rateLimited, "Publishing too fast", frame.id, frame.room);
+    if (!rate.allowed) {
+      this.metrics.inc("realtime_rate_limited_total", { scope: rate.deniedScope ?? "unknown" });
+      return this.sendError(conn, kRealtimeErrorCodes.rateLimited, "Publishing too fast", frame.id, frame.room, rate.retryAfterMs);
     }
 
     try {
@@ -1196,7 +1199,9 @@ export class RealtimeNode {
     const status = conn.ws.send(json, false);
     this.metrics.inc("realtime_messages_out_total");
     this.metrics.inc("realtime_bytes_out_total", {}, json.length);
-    if (status === 2) this.metrics.inc("realtime_backpressure_drops_total");
+    // uWS closes the socket itself when a send is dropped
+    // (closeOnBackpressureLimit), so slow consumers never buffer unboundedly.
+    if (status === 2) this.metrics.inc("realtime_backpressure_closes_total");
   }
 
   private sendError(
@@ -1204,9 +1209,10 @@ export class RealtimeNode {
     code: RealtimeErrorCode,
     message: string,
     id?: string,
-    room?: string
+    room?: string,
+    retryAfterMs?: number
   ) {
-    this.send(conn, makeErrorFrame({ code, message, id, room }));
+    this.send(conn, makeErrorFrame({ code, message, id, room, retryAfterMs }));
   }
 
   private sendDenied(

@@ -254,6 +254,8 @@ export const realtimeServerFrameSchema = z.discriminatedUnion("op", [
       ),
       message: z.string(),
       retryable: z.boolean(),
+      /** Set on `rate_limited`; wait at least this long before retrying. */
+      retryAfterMs: z.number().int().nonnegative().optional(),
       room: z.string().optional(),
     })
     .strict(),

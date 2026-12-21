@@ -15,7 +15,9 @@
     "test": "env-cmd -f .env.test vitest run",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.test.json",
     "compile:deps": "pnpm -C ../fimidx-core compile && pnpm -C ../fimidx-js compile",
-    "pretest": "pnpm compile:deps && pnpm compile"
+    "pretest": "pnpm compile:deps && pnpm compile",
+    "sample:seed": "pnpm compile:deps && env-cmd -f .env.local node sample/seed.mjs",
+    "sample": "node --env-file=sample/.env.sample.local sample/server.mjs"
   },
   "dependencies": {
     "env-cmd": "^10.1.0",

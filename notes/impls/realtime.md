@@ -41,6 +41,7 @@ The worktree uses its own ports so it can run beside the main checkout.
 | fimidx-node-server         | 4040          | 4041     |
 | fimidx-realtime (sockets)  | -             | 4141     |
 | fimidx-realtime (admin)    | -             | 4142     |
+| realtime sample app        | -             | 4410     |
 
 ## Local dependencies
 
@@ -56,6 +57,13 @@ Check both before running tests:
 ```bash
 cd fimidx-core && pnpm check:deps
 ```
+
+Docker Desktop's macOS file sharing sometimes returns EPERM when WiredTiger
+opens a newly created collection or index file. A secondary that hits this
+while replicating aborts with exit code 14; with two members down, tests fail
+with "buffering timed out". `docker start` the exited
+`fimidx-mongo-test-mongod-*` containers (non-destructive; they catch up from
+the oplog), then rerun `pnpm check:deps`.
 
 ## Wire protocol (`fimidx.realtime.v1`)
 
@@ -92,6 +100,24 @@ cd fimidx-core && pnpm check:deps
 - Crashes: per-user and per-project connection slots are Redis leases renewed
   every third of `REALTIME_CONNECTION_LEASE_MS` (90s), so a dead node's slots
   free themselves within one lease.
+
+### Sample app
+
+`fimidx-realtime/sample/` is a browser chat on the SDK: a token route built
+with `createRealtimeTokenRoute`, the built `fimidx/realtime` files served as
+ESM, and a page that joins `chat:<room>`.
+
+```bash
+cd fimidx-realtime
+pnpm sample:seed  # once: key + `chat:*` rule for a throwaway project in the dev DB
+pnpm dev          # realtime node on 4141
+pnpm sample       # http://127.0.0.1:4410
+```
+
+The seed writes the private key to `sample/.env.sample.local` (ignored, mode
+600) and prints only the project ID and `kid`. Delete that file to seed a new
+project. The token route trusts the name the page sends, which is fine for a
+demo only.
 
 ### Limits
 

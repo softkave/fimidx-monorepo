@@ -196,6 +196,64 @@ Tokens last 10 minutes by default (`ttlSec`, at most 15 minutes). Use
 `mintRealtimeToken(key, claims)` directly outside Next.js. Room grants are
 colon-delimited patterns where `*` matches exactly one segment.
 
+## Realtime client
+
+The client fetches a token from your route, keeps the socket open, rejoins
+rooms after reconnecting and refreshes the token before it expires.
+
+```ts
+import {createRealtimeClient, defineRealtimeEvents} from 'fimidx/realtime';
+import {z} from 'zod';
+
+const postEvents = defineRealtimeEvents({
+  'comment.added': z.object({commentId: z.string()}),
+});
+
+const client = createRealtimeClient({
+  url: 'wss://realtime.example.com',
+  async getToken() {
+    const res = await fetch('/api/realtime/token', {
+      method: 'POST',
+      body: JSON.stringify({postId}),
+    });
+    if (res.status === 401 || res.status === 403) return null; // stop
+    if (!res.ok) throw new Error(`token: ${res.status}`); // retried
+    return (await res.json()).token;
+  },
+});
+
+const room = client.room(`post:${postId}`, {events: postEvents});
+room.on('comment.added', ({commentId}) => refetchComment(commentId));
+room.onResync(() => refetchComments()); // messages may have been missed
+await room.publish('comment.added', {commentId}, {queue: true});
+```
+
+Events are validated with any schema that has `parse` (zod works); invalid
+payloads are dropped on receipt (and reported to `onError`) and rejected on
+publish.
+
+Connection behavior:
+
+- `client.status` is `idle`, `connecting`, `open`, `reconnecting` or `ended`;
+  subscribe with `onStatus`. `whenOpen()` waits for the next open.
+- Dropped connections retry with jittered exponential backoff
+  (`reconnect: {initialDelayMs, maxDelayMs, maxAttempts}`). Rate-limit closes
+  wait `rateLimitedDelayMs` first.
+- Revocation, kicks, bad tokens and disabled keys end the client
+  (`client.endReason`) instead of retrying. So does `getToken` returning
+  `null`. A thrown error counts as a failed attempt.
+- An expired token reconnects immediately with a fresh one.
+- `publish` rejects with a `RealtimeRequestError` (`code`, `retryable`,
+  `retryAfterMs`). Offline publishes reject with `offline` unless `queue: true`,
+  which holds them (`queue: {maxMessages, maxBytes, maxAgeMs}`) and resends
+  them with the same ID so the server can deduplicate. Queued publishes are
+  dropped with `identity_changed` if the next token is for another user.
+- `ephemeral: true` events aren't sequenced or stored; `echo: true` also
+  delivers to the sender.
+
+In Node before 22, pass a WebSocket implementation: `WebSocket: (await
+import('ws')).default`.
+
 ## CLI
 
 The package ships a `fimidx` binary.

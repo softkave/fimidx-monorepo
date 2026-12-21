@@ -165,6 +165,7 @@ export const kRealtimeErrorCodes = {
   roomFull: "room_full",
   payloadTooLarge: "payload_too_large",
   rateLimited: "rate_limited",
+  quotaExceeded: "quota_exceeded",
   publishConflict: "publish_conflict",
   historyUnavailable: "history_unavailable",
   unavailable: "unavailable",
@@ -263,7 +264,7 @@ export const realtimeServerFrameSchema = z.discriminatedUnion("op", [
       ),
       message: z.string(),
       retryable: z.boolean(),
-      /** Set on `rate_limited`; wait at least this long before retrying. */
+      /** Set on `rate_limited` and `quota_exceeded`; wait at least this long. */
       retryAfterMs: z.number().int().nonnegative().optional(),
       room: z.string().optional(),
     })

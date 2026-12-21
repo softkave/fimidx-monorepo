@@ -70,6 +70,7 @@ import {
   isRoomRevoked,
   type RealtimeRevocations,
 } from "fimidx-core/realtime/revocations";
+import { RealtimeQuotaGuard } from "fimidx-core/realtime/quota";
 import { matchRoomPattern } from "fimidx-core/realtime/rooms";
 import {
   assertRefreshKeepsIdentity,
@@ -80,6 +81,7 @@ import {
   flushRealtimeUsage,
   RealtimeUsageMeter,
 } from "fimidx-core/realtime/usage";
+import type { IRealtimeQuota } from "fimidx-core/definitions/realtime";
 import type { RealtimeNodeConfig } from "./config.js";
 import { createSampler, type RealtimeLogger } from "./logger.js";
 import { RealtimeMetrics } from "./metrics.js";
@@ -183,6 +185,7 @@ export class RealtimeNode {
   /** A membership write failed; reconcile on the next lease renewal. */
   private membershipDirty = false;
   readonly usage = new RealtimeUsageMeter();
+  private readonly quotaGuard: RealtimeQuotaGuard;
   private readonly syncUsageDeps?: RealtimeNodeDeps["syncUsage"];
 
   private app?: uWS.TemplatedApp;
@@ -220,6 +223,10 @@ export class RealtimeNode {
     this.metrics = deps.metrics ?? new RealtimeMetrics();
     this.ctx = { redis: deps.redis, keys: deps.keys };
     this.syncUsageDeps = deps.syncUsage;
+    this.quotaGuard = new RealtimeQuotaGuard(this.ctx, {
+      cacheMs: deps.config.quotaCacheMs,
+      pending: (projectId, day) => this.usage.peek(projectId, day),
+    });
     this.membership = new RealtimeMembershipRegistry(
       deps.redis,
       deps.keys,
@@ -736,9 +743,22 @@ export class RealtimeNode {
 
     const { claims } = identity;
     const { limits } = this.config;
+    let quota: IRealtimeQuota;
+    try {
+      quota = await this.policy.getQuota(claims.pid);
+      const daily = await this.quotaGuard.checkConnection(claims.pid, quota);
+      if (!daily.ok) {
+        this.metrics.inc("realtime_quota_denials_total", { kind: "daily_connection_minutes" });
+        return this.closeConnection(conn, kRealtimeCloseCodes.rateLimited, "quota exceeded");
+      }
+    } catch {
+      return this.closeConnection(conn, kRealtimeCloseCodes.serviceRestart, "unavailable");
+    }
+
+    if (isClosed(conn)) return;
     const slots = [
       { scope: "user", id: `${claims.pid}:${claims.sub}`, limit: limits.maxConnectionsPerUser },
-      { scope: "project", id: claims.pid, limit: limits.maxConnectionsPerProject },
+      { scope: "project", id: claims.pid, limit: quota.maxConnections ?? limits.maxConnectionsPerProject },
     ];
     let projectConnections = 0;
     for (const slot of slots) {
@@ -756,6 +776,9 @@ export class RealtimeNode {
       if (slot.scope === "project") projectConnections = held;
       if (!held) {
         this.metrics.inc("realtime_rate_limited_total", { scope: `${slot.scope}_connections` });
+        if (slot.scope === "project" && quota.maxConnections !== null) {
+          this.metrics.inc("realtime_quota_denials_total", { kind: "max_connections" });
+        }
         return this.closeConnection(conn, kRealtimeCloseCodes.rateLimited, `${slot.scope} connection limit`);
       }
 
@@ -1136,12 +1159,28 @@ export class RealtimeNode {
     }
 
     const { limits } = this.config;
+    const quota = await this.policy.getQuota(claims.pid);
+    const daily = await this.quotaGuard.checkPublish(claims.pid, quota);
+    if (!daily.ok) {
+      this.metrics.inc("realtime_quota_denials_total", { kind: "daily_publishes" });
+      return this.sendError(
+        conn,
+        kRealtimeErrorCodes.quotaExceeded,
+        "Daily publish quota reached; it resets at 00:00 UTC",
+        frame.id,
+        frame.room,
+        daily.retryAfterMs
+      );
+    }
+
     const userId = `${claims.pid}:${claims.sub}`;
+    const projectMessagesPerSec = quota.messagesPerSec ?? limits.projectMessagesPerSec;
+    const projectBytesPerSec = quota.bytesPerSec ?? limits.projectBytesPerSec;
     const rate = await consumeRealtimeRates(this.ctx, [
       { scope: "user_messages", id: userId, ratePerSec: limits.userMessagesPerSec },
       { scope: "user_bytes", id: userId, ratePerSec: limits.userBytesPerSec, cost: payloadBytes },
-      { scope: "project_messages", id: claims.pid, ratePerSec: limits.projectMessagesPerSec },
-      { scope: "project_bytes", id: claims.pid, ratePerSec: limits.projectBytesPerSec, cost: payloadBytes },
+      { scope: "project_messages", id: claims.pid, ratePerSec: projectMessagesPerSec },
+      { scope: "project_bytes", id: claims.pid, ratePerSec: projectBytesPerSec, cost: payloadBytes },
     ]);
     if (!rate.allowed) {
       this.metrics.inc("realtime_rate_limited_total", { scope: rate.deniedScope ?? "unknown" });

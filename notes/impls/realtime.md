@@ -462,3 +462,42 @@ demo only.
 
 User and project buckets are consumed in one Lua call, all-or-nothing, so a
 denial by one doesn't spend the others.
+
+### Project quotas
+
+The table above holds platform defaults. An operator can override them per
+project; project members can't (a project's own `realtime:configure` can't
+raise its limits). Stored as one `realtimeQuota` obj per project
+(`fimidx-core/src/serverHelpers/realtime/realtimeQuota.ts`), loaded through the
+policy cache like keys and rules, so nodes pick a change up on the control
+channel at once or within the 30s TTL. A null field keeps the default.
+
+| Field | Enforced on | On breach |
+| --- | --- | --- |
+| `maxConnections` | project connection slots (Redis) | close 4429 `project connection limit`; 0 blocks |
+| `messagesPerSec`, `bytesPerSec` | project buckets in the publish Lua call | `rate_limited` with `retryAfterMs` |
+| `dailyPublishes` | socket and server publishes | `quota_exceeded` error with `retryAfterMs` to 00:00 UTC; 0 blocks |
+| `dailyConnectionMinutes` | new connections | close 4429 `quota exceeded`; open sockets stay |
+
+- Set with `pnpm quota get|set|clear <projectId> [--max-connections N
+  --messages-per-sec N --bytes-per-sec N --daily-publishes N
+  --daily-connection-minutes N]` (`fimidx-realtime/src/quotaMain.ts`). `set`
+  replaces the whole quota. The project needs a key or rule (that is how its
+  group is found). Projects see their quota, and today's usage against it, on
+  the Usage page and in the usage endpoint.
+- Daily limits read today's Redis usage totals, the same numbers the Usage page
+  shows, plus this node's unflushed counts and the publishes it admitted since
+  its last read (`RealtimeQuotaGuard`, `REALTIME_QUOTA_CACHE_MS`, 2s). One
+  node is exact. Across nodes the quota can be overshot by what the other
+  nodes admit within one cache window plus one usage flush (10s by default),
+  so treat it as a spend cap, not a transaction. Tests with 200ms windows and
+  three clients on two nodes stay within 40 of a quota of 60 and afterwards
+  admit nothing; usage equals exactly what was accepted (denied publishes
+  aren't counted).
+- Server publishes check the flushed total before the batch and stop at the
+  remaining count; the REST publish result reports `quota_exceeded` for the
+  rest of the batch.
+- `realtime_quota_denials_total{kind}` counts denials (`daily_publishes`,
+  `daily_connection_minutes`, `max_connections`). Alert on a sustained rate
+  for a project that shouldn't be near its limit.
+

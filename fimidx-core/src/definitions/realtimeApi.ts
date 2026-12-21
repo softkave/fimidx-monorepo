@@ -1,6 +1,7 @@
 import { z } from "zod";
 import {
   type IRealtimeKey,
+  type IRealtimeQuota,
   type IRealtimeRule,
   kRealtimeCloseCodes,
   kRealtimeKeyStatus,
@@ -297,6 +298,8 @@ export interface IRealtimeUsageDayResponse {
 export interface IGetRealtimeUsageEndpointResponse {
   /** Oldest first; days without usage are omitted. */
   days: IRealtimeUsageDayResponse[];
+  /** Limits the operator set for this project; null leaves the platform default. */
+  quota: IRealtimeQuota;
 }
 
 export interface IGetRealtimePresenceEndpointResponse {

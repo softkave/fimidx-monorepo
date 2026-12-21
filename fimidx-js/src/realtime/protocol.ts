@@ -63,6 +63,7 @@ export const kRealtimeErrorCodes = {
   roomFull: 'room_full',
   payloadTooLarge: 'payload_too_large',
   rateLimited: 'rate_limited',
+  quotaExceeded: 'quota_exceeded',
   publishConflict: 'publish_conflict',
   historyUnavailable: 'history_unavailable',
   unavailable: 'unavailable',

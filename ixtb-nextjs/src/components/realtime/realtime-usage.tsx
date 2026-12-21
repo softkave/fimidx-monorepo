@@ -19,9 +19,59 @@ import {
   formatCount,
   formatMinutes,
   kUsageRanges,
+  quotaRows,
   summarizeUsage,
   usageRangeFor,
 } from "./realtimeInspector";
+
+function QuotaCard(props: {
+  rows: ReturnType<typeof quotaRows>;
+}) {
+  if (props.rows.length === 0) return null;
+  return (
+    <div className="flex flex-col gap-2 rounded-md border px-4 py-3">
+      <h2 className="font-medium">Quota</h2>
+      <p className="text-xs text-muted-foreground">
+        Limits set for this project. Daily limits reset at 00:00 UTC.
+      </p>
+      <ul className="flex flex-col gap-2">
+        {props.rows.map((row) => (
+          <li key={row.label} className="flex flex-col gap-1 text-sm">
+            <div className="flex justify-between gap-2">
+              <span>{row.label}</span>
+              <span className="text-muted-foreground">
+                {row.used !== undefined
+                  ? `${formatCount(row.used)} of ${formatCount(row.limit)} ${row.unit}`
+                  : `${formatCount(row.limit)} ${row.unit}`}
+              </span>
+            </div>
+            {row.percent !== undefined && (
+              <div
+                className="h-1.5 w-full rounded bg-muted"
+                role="progressbar"
+                aria-label={row.label}
+                aria-valuenow={row.percent}
+                aria-valuemin={0}
+                aria-valuemax={100}
+              >
+                <div
+                  className={
+                    row.percent >= 100
+                      ? "h-full rounded bg-destructive"
+                      : row.percent >= 80
+                        ? "h-full rounded bg-amber-500"
+                        : "h-full rounded bg-primary"
+                  }
+                  style={{ width: `${row.percent}%` }}
+                />
+              </div>
+            )}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
 
 function Stat(props: { label: string; value: string; hint?: string }) {
   return (
@@ -67,17 +117,25 @@ export function RealtimeUsage(props: { projectId: string }) {
         error={usage.error}
         data={usage.data}
         render={(data) => {
+          const today = data.days.find(
+            (day) => day.day === new Date().toISOString().slice(0, 10),
+          );
+          const quota = <QuotaCard rows={quotaRows(data.quota, today)} />;
           if (data.days.length === 0) {
             return (
-              <ComponentListMessage
+              <>
+                {quota && <div className="px-4">{quota}</div>}
+                <ComponentListMessage
                 title="No usage yet"
                 message="Totals appear once clients connect or your server publishes."
               />
+              </>
             );
           }
           const total = summarizeUsage(data.days);
           return (
             <div className="flex flex-col gap-4 px-4 pb-4">
+              {quota}
               <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
                 <Stat
                   label="Connections"

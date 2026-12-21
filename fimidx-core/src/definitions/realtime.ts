@@ -325,3 +325,40 @@ export interface IRealtimeUsage {
   bytesIn: number;
   bytesOut: number;
 }
+
+/**
+ * Per-project limits set by the operator, not by project members. A null
+ * field leaves the node's platform default in place. Rates are per second;
+ * the daily limits reset at 00:00 UTC.
+ */
+export const realtimeQuotaSchema = z
+  .object({
+    /** Concurrent connections across all nodes. 0 blocks new connections. */
+    maxConnections: z.number().int().min(0).max(10_000_000).nullable().default(null),
+    /** Messages per second across the project (publishes from sockets). */
+    messagesPerSec: z.number().int().min(1).max(10_000_000).nullable().default(null),
+    /** Inbound payload bytes per second across the project. */
+    bytesPerSec: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER).nullable().default(null),
+    /** Accepted publishes per UTC day, from sockets and the server. 0 blocks publishing. */
+    dailyPublishes: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).nullable().default(null),
+    /** Connection minutes per UTC day. New connections are refused once reached. 0 blocks. */
+    dailyConnectionMinutes: z
+      .number()
+      .min(0)
+      .max(Number.MAX_SAFE_INTEGER)
+      .nullable()
+      .default(null),
+  })
+  .strict();
+
+export type IRealtimeQuota = z.infer<typeof realtimeQuotaSchema>;
+
+export const kEmptyRealtimeQuota: IRealtimeQuota = {
+  maxConnections: null,
+  messagesPerSec: null,
+  bytesPerSec: null,
+  dailyPublishes: null,
+  dailyConnectionMinutes: null,
+};
+
+export type IRealtimeQuotaObjRecord = IRealtimeQuota & { scope: "project" };

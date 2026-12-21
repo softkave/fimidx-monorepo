@@ -576,10 +576,43 @@ const usageDay = object({
   },
 });
 
+const nullableNumber = (description: string) =>
+  mfdocConstruct.constructOrCombination({
+    types: [number(description), mfdocConstruct.constructNull({})],
+  });
+
+const usageQuota = object({
+  name: 'RealtimeQuota',
+  description:
+    'Limits your operator set for this project. `null` means the platform default applies.',
+  fields: {
+    maxConnections: field({
+      required: true,
+      data: nullableNumber('Concurrent connections.'),
+    }),
+    messagesPerSec: field({
+      required: true,
+      data: nullableNumber('Project-wide client publishes per second.'),
+    }),
+    bytesPerSec: field({
+      required: true,
+      data: nullableNumber('Project-wide inbound payload bytes per second.'),
+    }),
+    dailyPublishes: field({
+      required: true,
+      data: nullableNumber('Accepted publishes per UTC day.'),
+    }),
+    dailyConnectionMinutes: field({
+      required: true,
+      data: nullableNumber('Connection minutes per UTC day.'),
+    }),
+  },
+});
+
 export const getRealtimeUsageSchema = endpoint({
   name: 'getUsage',
   description:
-    'Daily usage totals (UTC days), oldest first; days without usage are left out. Defaults to the last 30 days. Requires `realtime:read`.',
+    'Daily usage totals (UTC days), oldest first; days without usage are left out. Defaults to the last 30 days. Also returns the project\'s operator-set quota. Requires `realtime:read`.',
   path: '/realtime/usage/fetch',
   requestBody: object({
     name: 'GetRealtimeUsageArgs',
@@ -602,6 +635,7 @@ export const getRealtimeUsageSchema = endpoint({
         required: true,
         data: mfdocConstruct.constructArray({type: usageDay}),
       }),
+      quota: field({required: true, data: usageQuota}),
     },
   }),
 });

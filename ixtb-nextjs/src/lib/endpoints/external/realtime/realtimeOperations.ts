@@ -39,6 +39,7 @@ import {
   summarizeRealtimePublish,
   summarizeRealtimePublishResults,
 } from "fimidx-core/serverHelpers/realtime/realtimeAudit";
+import { getRealtimeQuota } from "fimidx-core/serverHelpers/realtime/realtimeQuota";
 import { getRealtimeUsageForDashboard } from "fimidx-core/serverHelpers/realtime/realtimeUsage";
 import { revokeRealtimeAccess } from "fimidx-core/serverHelpers/realtime/revokeRealtimeAccess";
 import type { z } from "zod";
@@ -97,7 +98,11 @@ export async function getRealtimeUsageDays(params: {
     action: kFimidxPermissions.realtime.read,
     session: params.caller,
   });
-  return { days: await getRealtimeUsageForDashboard(input) };
+  const [days, quota] = await Promise.all([
+    getRealtimeUsageForDashboard(input),
+    getRealtimeQuota({ projectId: input.projectId }),
+  ]);
+  return { days, quota };
 }
 
 export async function getRealtimePresence(params: {

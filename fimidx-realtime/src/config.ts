@@ -41,6 +41,8 @@ const envSchema = z.object({
   REALTIME_DRAIN_BATCH_INTERVAL_MS: intFromEnv(200),
   /** How often usage counters go to Redis; a crash loses at most this much. */
   REALTIME_USAGE_FLUSH_MS: intFromEnv(10_000),
+  /** How long a node trusts its read of today's usage for daily quotas. */
+  REALTIME_QUOTA_CACHE_MS: intFromEnv(2_000),
   /** How often one node copies daily usage from Redis to Mongo. */
   REALTIME_USAGE_SYNC_MS: intFromEnv(60_000),
 });
@@ -76,6 +78,7 @@ export function getRealtimeNodeConfig(
     connectionLeaseMs: parsed.REALTIME_CONNECTION_LEASE_MS,
     usageFlushMs: parsed.REALTIME_USAGE_FLUSH_MS,
     usageSyncMs: parsed.REALTIME_USAGE_SYNC_MS,
+    quotaCacheMs: parsed.REALTIME_QUOTA_CACHE_MS,
     /** Live messages held per joining member before it must resync. */
     joinBufferEnvelopes: kRealtimeLimits.maxJoinBufferEnvelopes as number,
     limits: {

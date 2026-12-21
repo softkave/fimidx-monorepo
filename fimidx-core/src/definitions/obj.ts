@@ -21,6 +21,7 @@ export const kObjTags = {
   realtimeKey: "realtimeKey",
   realtimeRule: "realtimeRule",
   realtimeUsage: "realtimeUsage",
+  realtimeQuota: "realtimeQuota",
   realtimeAudit: "realtimeAudit",
 } as const;
 
@@ -45,6 +46,7 @@ export const kObjTagShortForms: Record<ObjTag, string> = {
   [kObjTags.realtimeKey]: "rkey",
   [kObjTags.realtimeRule]: "rrul",
   [kObjTags.realtimeUsage]: "ruse",
+  [kObjTags.realtimeQuota]: "rquo",
   [kObjTags.realtimeAudit]: "raud",
 } as const;
 

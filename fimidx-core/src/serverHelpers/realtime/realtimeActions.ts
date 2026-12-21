@@ -13,6 +13,7 @@ import {
   readRealtimeHistory,
 } from "../../realtime/history.js";
 import { listRealtimeActiveRooms } from "../../realtime/membership.js";
+import { remainingRealtimePublishes } from "../../realtime/quota.js";
 import { readRealtimePresence } from "../../realtime/presence.js";
 import {
   publishToRoom,
@@ -27,6 +28,7 @@ import {
   publishRealtimeControl,
   type RealtimeRedisContext,
 } from "./realtimeRedis.js";
+import { getRealtimeQuota } from "./realtimeQuota.js";
 import { getRealtimeRules } from "./realtimeRules.js";
 
 export function realtimeUserRoom(sub: string) {
@@ -49,6 +51,10 @@ export async function publishRealtimeServerMessages(params: {
   const { projectId, publisher } = params;
   const ctx = params.ctx ?? getRealtimeRedisContext();
   const rules = await getRealtimeRules({ projectId, storage: params.storage });
+  const quota = await getRealtimeQuota({ projectId, storage: params.storage });
+  // Counts everything nodes have flushed, so a burst of server publishes can
+  // overshoot only by what other publishers add while this call runs.
+  let publishesLeft = await remainingRealtimePublishes(ctx, projectId, quota);
   const results: RealtimeServerPublishResult[] = [];
   for (const message of params.messages) {
     const rooms = message.room
@@ -80,6 +86,15 @@ export async function publishRealtimeServerMessages(params: {
         );
         continue;
       }
+
+      if (publishesLeft < 1) {
+        fail(
+          kRealtimeErrorCodes.quotaExceeded,
+          "Daily publish quota reached; it resets at 00:00 UTC",
+        );
+        continue;
+      }
+      publishesLeft--;
 
       try {
         const result = await publishToRoom(ctx, {

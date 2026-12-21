@@ -1,5 +1,6 @@
 import type {
   IGetRealtimeHistoryEndpointResponse,
+  IGetRealtimeUsageEndpointResponse,
   IRealtimeUsageDayResponse,
 } from "fimidx-core/definitions/realtimeApi";
 
@@ -126,4 +127,52 @@ export function mergeHistoryPages(
     const y = BigInt(b.seq);
     return x < y ? -1 : x > y ? 1 : 0;
   });
+}
+
+export interface QuotaRow {
+  label: string;
+  /** Today's usage, when the limit is daily. */
+  used?: number;
+  limit: number;
+  unit: string;
+  /** 0-100, only for daily limits. */
+  percent?: number;
+}
+
+/**
+ * The limits an operator set for the project, with today's usage against the
+ * daily ones. Limits left at the platform default are not listed.
+ */
+export function quotaRows(
+  quota: IGetRealtimeUsageEndpointResponse["quota"],
+  today: IRealtimeUsageDayResponse | undefined,
+): QuotaRow[] {
+  const rows: QuotaRow[] = [];
+  const daily = (label: string, limit: number | null, used: number, unit: string) => {
+    if (limit === null) return;
+    rows.push({
+      label,
+      used,
+      limit,
+      unit,
+      percent: limit === 0 ? 100 : Math.min(100, Math.round((used / limit) * 100)),
+    });
+  };
+  daily("Publishes today", quota.dailyPublishes, today?.publishes ?? 0, "publishes");
+  daily(
+    "Connection time today",
+    quota.dailyConnectionMinutes,
+    today?.connectionMinutes ?? 0,
+    "min",
+  );
+  if (quota.maxConnections !== null) {
+    rows.push({ label: "Concurrent connections", limit: quota.maxConnections, unit: "connections" });
+  }
+  if (quota.messagesPerSec !== null) {
+    rows.push({ label: "Client publishes", limit: quota.messagesPerSec, unit: "per second" });
+  }
+  if (quota.bytesPerSec !== null) {
+    rows.push({ label: "Inbound payload", limit: quota.bytesPerSec, unit: "bytes per second" });
+  }
+  return rows;
 }

@@ -706,11 +706,40 @@ export type RealtimeUsageDay = {
    */
   publishes: number;
 };
+/**
+ * Limits your operator set for this project. `null` means the platform default applies.
+ */
+export type RealtimeQuota = {
+  /**
+   * Concurrent connections.
+   */
+  maxConnections: number | null;
+  /**
+   * Project-wide client publishes per second.
+   */
+  messagesPerSec: number | null;
+  /**
+   * Project-wide inbound payload bytes per second.
+   */
+  bytesPerSec: number | null;
+  /**
+   * Accepted publishes per UTC day.
+   */
+  dailyPublishes: number | null;
+  /**
+   * Connection minutes per UTC day.
+   */
+  dailyConnectionMinutes: number | null;
+};
 export type GetRealtimeUsageResult = {
   /**
    * [Array] Totals for one UTC day.
    */
   days: Array<RealtimeUsageDay>;
+  /**
+   * Limits your operator set for this project. `null` means the platform default applies.
+   */
+  quota: RealtimeQuota;
 };
 /**
  * Arguments for getting a source map upload token.

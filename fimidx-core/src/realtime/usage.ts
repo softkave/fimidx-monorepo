@@ -103,6 +103,11 @@ export class RealtimeUsageMeter {
     return deltas;
   }
 
+  /** Counters recorded but not yet taken for `day` (UTC, default today). */
+  peek(projectId: string, day = realtimeUsageDay(this.now())) {
+    return this.pending.get(`${day}|${projectId}`)?.counters ?? {};
+  }
+
   /** Puts back deltas whose flush failed so the next flush retries them. */
   restore(deltas: RealtimeUsageDelta[]) {
     for (const delta of deltas) {

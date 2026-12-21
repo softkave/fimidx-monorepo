@@ -6,6 +6,7 @@ import {
   formatMinutes,
   mergeHistoryPages,
   previewData,
+  quotaRows,
   summarizeUsage,
   usageRangeFor,
 } from "../realtimeInspector";
@@ -93,5 +94,29 @@ describe("realtime inspector helpers", () => {
     );
     expect(merged.map((i) => i.seq)).toEqual(["4", "5", "6", "7", "8", "9", "10"]);
     expect(mergeHistoryPages([], [])).toEqual([]);
+  });
+
+  it("lists only the limits an operator set, with daily usage", () => {
+    const none = {
+      maxConnections: null,
+      messagesPerSec: null,
+      bytesPerSec: null,
+      dailyPublishes: null,
+      dailyConnectionMinutes: null,
+    };
+    expect(quotaRows(none, day({}))).toEqual([]);
+    const rows = quotaRows(
+      { ...none, dailyPublishes: 200, dailyConnectionMinutes: 0, maxConnections: 50, messagesPerSec: 10 },
+      day({ publishes: 150, connectionMinutes: 3 }),
+    );
+    expect(rows).toEqual([
+      { label: "Publishes today", used: 150, limit: 200, unit: "publishes", percent: 75 },
+      { label: "Connection time today", used: 3, limit: 0, unit: "min", percent: 100 },
+      { label: "Concurrent connections", limit: 50, unit: "connections" },
+      { label: "Client publishes", limit: 10, unit: "per second" },
+    ]);
+    // Over quota never shows more than full, and no usage today counts as zero.
+    expect(quotaRows({ ...none, dailyPublishes: 10 }, day({ publishes: 99 }))[0].percent).toBe(100);
+    expect(quotaRows({ ...none, dailyPublishes: 10 }, undefined)[0]).toMatchObject({ used: 0, percent: 0 });
   });
 });

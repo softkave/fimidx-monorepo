@@ -11,6 +11,7 @@ import {
   realtimeUsageDay,
   type RealtimeUsageDelta,
 } from "fimidx-core/realtime/usage";
+import { setRealtimeQuota } from "fimidx-core/serverHelpers/realtime/realtimeQuota";
 import { syncRealtimeUsageToStore } from "fimidx-core/serverHelpers/realtime/realtimeUsage";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { addRealtimeRuleEndpoint } from "../addRealtimeRuleEndpoint";
@@ -136,6 +137,33 @@ describe("realtime usage endpoint", () => {
     expect(b.days).toEqual([
       expect.objectContaining({ day: today, publishes: 999, connections: 99 }),
     ]);
+  });
+
+  it("returns the project's own quota, defaulting to none", async () => {
+    const empty = {
+      maxConnections: null,
+      messagesPerSec: null,
+      bytesPerSec: null,
+      dailyPublishes: null,
+      dailyConnectionMinutes: null,
+    };
+    expect((await call(getRealtimeUsageEndpoint, reader, { projectId: projectA })).quota).toEqual(empty);
+
+    await setRealtimeQuota({
+      projectId: projectA,
+      quota: { dailyPublishes: 100, maxConnections: 5 },
+      notify: false,
+    });
+    expect((await call(getRealtimeUsageEndpoint, reader, { projectId: projectA })).quota).toEqual({
+      ...empty,
+      dailyPublishes: 100,
+      maxConnections: 5,
+    });
+    // Another project's quota is its own.
+    expect((await call(getRealtimeUsageEndpoint, readerB, { projectId: projectB })).quota).toEqual(empty);
+
+    await setRealtimeQuota({ projectId: projectA, quota: {}, notify: false });
+    expect((await call(getRealtimeUsageEndpoint, reader, { projectId: projectA })).quota).toEqual(empty);
   });
 
   it("filters by day range", async () => {

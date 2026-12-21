@@ -1,7 +1,9 @@
 import { LRUCache } from "lru-cache";
 import {
   type IRealtimeKey,
+  type IRealtimeQuota,
   type IRealtimeRule,
+  kEmptyRealtimeQuota,
   kRealtimeLimits,
 } from "../definitions/realtime.js";
 
@@ -9,11 +11,14 @@ export interface RealtimePolicyLoader {
   /** All keys for a project, any status. */
   loadKeys(projectId: string): Promise<IRealtimeKey[]>;
   loadRules(projectId: string): Promise<IRealtimeRule[]>;
+  /** Operator limits for the project; omit to use platform defaults only. */
+  loadQuota?(projectId: string): Promise<IRealtimeQuota>;
 }
 
 interface ProjectPolicy {
   keys: IRealtimeKey[];
   rules: IRealtimeRule[];
+  quota: IRealtimeQuota;
   loadedAt: number;
   generation: number;
 }
@@ -62,13 +67,15 @@ export class RealtimePolicyCache {
 
     const generation = this.projectGeneration(projectId);
     const promise = (async () => {
-      const [keys, rules] = await Promise.all([
+      const [keys, rules, quota] = await Promise.all([
         this.loader.loadKeys(projectId),
         this.loader.loadRules(projectId),
+        this.loader.loadQuota?.(projectId) ?? kEmptyRealtimeQuota,
       ]);
       const policy: ProjectPolicy = {
         keys,
         rules,
+        quota,
         loadedAt: this.now(),
         generation,
       };
@@ -106,6 +113,11 @@ export class RealtimePolicyCache {
   async getRules(projectId: string) {
     const { rules } = await this.load(projectId);
     return rules.filter((rule) => rule.projectId === projectId);
+  }
+
+  async getQuota(projectId: string) {
+    const { quota } = await this.load(projectId);
+    return quota;
   }
 
   invalidate(projectId: string) {

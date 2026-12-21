@@ -221,6 +221,24 @@ export const kRealtimeYjsModes = {
   authority: "authority",
 } as const;
 
+/** Where webhook batches are POSTed. No embedded credentials. */
+export const realtimeWebhookUrlSchema = z
+  .string()
+  .max(2048)
+  .url()
+  .refine((value) => {
+    try {
+      const url = new URL(value);
+      return (
+        (url.protocol === "https:" || url.protocol === "http:") &&
+        !url.username &&
+        !url.password
+      );
+    } catch {
+      return false;
+    }
+  }, "Webhook URLs must be http(s) without credentials");
+
 export const realtimeRuleSettingsSchema = z.object({
   clientPublish: z.boolean().default(false),
   presence: z.boolean().default(false),
@@ -255,6 +273,11 @@ export const realtimeRuleSettingsSchema = z.object({
     )
     .max(5)
     .default([]),
+  /**
+   * Receives signed batches of `webhookEvents` for rooms matching this rule.
+   * https only unless the worker allows private hosts (dev and tests).
+   */
+  webhookUrl: realtimeWebhookUrlSchema.nullable().default(null),
   /** Stricter browser-origin policy for this room pattern, checked on join. */
   allowedOrigins: z.array(realtimeOriginSchema).max(50).nullable().default(null),
   yjsMode: z
@@ -267,6 +290,11 @@ export const realtimeRuleSettingsSchema = z.object({
 export type IRealtimeRuleSettings = z.infer<typeof realtimeRuleSettingsSchema>;
 
 export interface IRealtimeRule extends IRealtimeRuleSettings {
+  /**
+   * HMAC secret for webhook signatures. Only present on the response that
+   * created or rotated it; it is never returned by reads.
+   */
+  webhookSecret?: string;
   id: string;
   projectId: string;
   groupId: string;
@@ -281,6 +309,7 @@ export interface IRealtimeRule extends IRealtimeRuleSettings {
 
 export type IRealtimeRuleObjRecord = IRealtimeRuleSettings & {
   pattern: string;
+  webhookSecret?: string;
 };
 
 export interface IRealtimeUsage {

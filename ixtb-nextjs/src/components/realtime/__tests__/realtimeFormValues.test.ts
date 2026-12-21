@@ -153,6 +153,46 @@ describe("realtime rule form", () => {
       yjsMode: "relay",
       allowedOrigins: null,
       webhookEvents: ["room.occupied"],
+      webhookUrl: null,
     });
+  });
+
+  it("sends the webhook URL, and asks for a new secret only when set and requested", () => {
+    const base = {
+      ...emptyRealtimeRuleForm(),
+      pattern: "post:*",
+      webhookEvents: ["room.occupied" as const],
+      webhookUrl: " https://api.example.com/hook ",
+    };
+    expect(toAddRealtimeRuleArgs("proj_1", base).args).toMatchObject({
+      webhookUrl: "https://api.example.com/hook",
+    });
+    const rule = { id: "rule_1" } as IRealtimeRule;
+    const rotated = toUpdateRealtimeRuleArgs("proj_1", rule, {
+      ...base,
+      rotateWebhookSecret: true,
+    });
+    expect(rotated.args?.update).toMatchObject({
+      webhookUrl: "https://api.example.com/hook",
+      rotateWebhookSecret: true,
+    });
+    const cleared = toUpdateRealtimeRuleArgs("proj_1", rule, {
+      ...base,
+      webhookUrl: "",
+      rotateWebhookSecret: true,
+    });
+    expect(cleared.args?.update.webhookUrl).toBeNull();
+    expect(cleared.args?.update).not.toHaveProperty("rotateWebhookSecret");
+  });
+
+  it("rejects webhook URLs with credentials or other schemes", () => {
+    for (const webhookUrl of ["ftp://x.example.com", "https://user:pw@x.example.com"]) {
+      const result = toAddRealtimeRuleArgs("proj_1", {
+        ...emptyRealtimeRuleForm(),
+        pattern: "post:*",
+        webhookUrl,
+      });
+      expect(Object.keys(result.errors ?? {})).toEqual(["webhookUrl"]);
+    }
   });
 });

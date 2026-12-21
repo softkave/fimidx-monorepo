@@ -10,6 +10,10 @@ import type {
   realtimeSenderSchema,
 } from "../definitions/realtimeProtocol.js";
 import type { RealtimeRedisKeys } from "./redisKeys.js";
+import {
+  kRealtimeWebhookMaxDataBytes,
+  kWebhookLuaHelpers,
+} from "./webhooks.js";
 
 export type RealtimeSender = z.infer<typeof realtimeSenderSchema>;
 
@@ -27,18 +31,20 @@ const kRoomMetaIdleTtlMs = 7 * 24 * 60 * 60 * 1000;
  * Atomic per-room publish. All keys share the room hash tag.
  *
  * KEYS: 1 meta, 2 dedupe (may be unused), 3 history, 4 history times,
- *       5 subject index (unused without history or a client publisher)
+ *       5 subject index (unused without history or a client publisher),
+ *       6 webhook stream (unused without a webhook rule id)
  * ARGV: 1 channel, 2 fingerprint ("" = no dedupe), 3 nowMs, 4 dedupeTtlMs,
  *       5 historyMaxLen (0 = off), 6 historyRetentionMs, 7 newEpoch,
  *       8 event (JSON string), 9 data (JSON), 10 from (JSON),
  *       11 exclude (JSON array), 12 ephemeral ("1"/"0"), 13 metaTtlMs,
  *       14 publisher sub or "", 15 room, 16 index max age ms,
- *       17 index max entries
+ *       17 index max entries, 18 webhook rule id ("" = no client.event),
+ *       19 project id, 20 largest webhook data in bytes
  *
  * Returns {"ok", epoch, seq} | {"dup", epoch, seq} | {"conflict"} |
  * {"ephemeral"} | {"wrongtype", key}.
  */
-const kPublishScript = `
+const kPublishScript = `${kWebhookLuaHelpers}
 local function typeOk(key, expected)
   local t = redis.call("TYPE", key)["ok"]
   return t == "none" or t == expected
@@ -48,6 +54,7 @@ if not typeOk(KEYS[2], "string") then return {"wrongtype", "dedupe"} end
 if not typeOk(KEYS[3], "stream") then return {"wrongtype", "history"} end
 if not typeOk(KEYS[4], "zset") then return {"wrongtype", "historyTimes"} end
 if not typeOk(KEYS[5], "zset") then return {"wrongtype", "subjectIndex"} end
+if not typeOk(KEYS[6], "stream") then return {"wrongtype", "webhooks"} end
 
 local channel = ARGV[1]
 local fingerprint = ARGV[2]
@@ -119,6 +126,18 @@ if fingerprint ~= "" then
   redis.call("SET", KEYS[2], fingerprint .. "|" .. epoch .. "|" .. seq, "PX", dedupeTtl)
 end
 
+if ARGV[18] ~= "" then
+  local wdata = data
+  local truncated = ""
+  if #data > tonumber(ARGV[20]) then
+    wdata = "null"
+    truncated = ',"truncated":true'
+  end
+  whEmit(KEYS[6], "client.event", ARGV[18], ARGV[19], ARGV[15], ARGV[3],
+    '{"epoch":"' .. epoch .. '","seq":"' .. seq .. '","event":' .. event ..
+    ',"data":' .. wdata .. ',"from":' .. from .. truncated .. '}')
+end
+
 redis.call("PUBLISH", channel,
   '{"e":"' .. epoch .. '","s":"' .. seq .. '","ev":' .. event ..
   ',"d":' .. data .. ',"f":' .. from .. ',"x":' .. exclude ..
@@ -156,6 +175,8 @@ export interface RealtimePublishInput {
   exclude?: string[];
   ephemeral?: boolean;
   history?: IRealtimeRuleSettings["history"];
+  /** Emit a `client.event` webhook for the rule (client publishes only). */
+  webhookRuleId?: string;
   nowMs?: number;
 }
 
@@ -207,12 +228,16 @@ export async function publishToRoom(
       : "";
   const history = input.ephemeral ? null : input.history ?? null;
   const subject = "sub" in input.from ? input.from.sub : "";
+  const webhookRuleId =
+    input.webhookRuleId && !input.ephemeral && "sub" in input.from
+      ? input.webhookRuleId
+      : "";
 
   let reply: unknown;
   try {
     reply = await redis.eval(
       kPublishScript,
-      5,
+      6,
       keys.roomMeta(projectId, room),
       keys.roomDedupe(
         projectId,
@@ -223,6 +248,7 @@ export async function publishToRoom(
       keys.roomHistory(projectId, room),
       keys.roomHistoryTimes(projectId, room),
       keys.subjectIndex(projectId, subject || kNoSubject),
+      keys.webhookStream(),
       keys.roomChannel(projectId, room),
       fingerprint,
       String(nowMs),
@@ -241,7 +267,10 @@ export async function publishToRoom(
       history ? subject : "",
       room,
       String(kSubjectIndexMaxAgeMs),
-      String(kSubjectIndexMaxEntries)
+      String(kSubjectIndexMaxEntries),
+      webhookRuleId,
+      projectId,
+      String(kRealtimeWebhookMaxDataBytes)
     );
   } catch (error) {
     throw new RealtimePublishUncertainError(error);

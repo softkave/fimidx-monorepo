@@ -323,6 +323,49 @@ replays what it missed instead of forcing a snapshot reload.
   publishes (identify them by `from`). Ephemeral events and exclusions are not
   replayed.
 
+### Webhooks
+
+A rule with a `webhookUrl` and `webhookEvents` gets signed batches of events.
+Socket nodes never make HTTP calls; they append events to one Redis stream and
+a separate worker delivers them.
+
+- Events: `room.occupied`, `room.vacated`, `member.joined`, `member.left`
+  (written by the same Lua scripts that change membership, so a crashed node's
+  cleanup still produces `member.left` and `room.vacated`), and opt-in
+  `client.event` (written by the publish script for client publishes only; not
+  server publishes or ephemeral ones; data over 32 KiB is sent as
+  `data: null, truncated: true`). `broadcastOnly` rules have no `member.*`
+  events. Member events carry `connectionId`, `sub`, token `info` and `meta`.
+  Which events a connection emits is fixed when it joins.
+- Stream: `rt:wh`, capped at about 50k entries; a worker that is down longer
+  loses the oldest. Group `webhooks`; retries wait in `rt:wh:retry`, attempt
+  counts in `rt:wh:att`, given-up entries in `rt:wh:dead`, and the last 500
+  results per project in `rt:wh:log:<projectId>`.
+- Delivery: `POST` of `{id, events: [{id, type, projectId, room, ts, data}]}`
+  with `x-fimidx-timestamp`, `x-fimidx-signature` (the callbacks HMAC; verify
+  with `verifyCallbackSignature` using method `POST` and the exact URL),
+  `x-fimidx-delivery-id` and `x-fimidx-delivery-attempt`. Up to 50 events or
+  512 KiB per request, in stream order per rule. Not ordered across rules or
+  across retries.
+- At least once. An entry is acknowledged only after a 2xx. If a worker dies
+  after the receiver answered, another reclaims it after 10 minutes and sends it
+  again. `events[].id` is the stream ID and never changes, so receivers must
+  dedupe on it; `id`/`x-fimidx-delivery-id` is stable for the same batch.
+- Retries: any non-2xx, timeout or network error, with backoff 1s, 2s, 4s ...
+  capped at 5 minutes, up to 8 attempts, then the entry moves to `rt:wh:dead`.
+  Blocked destinations go straight to the dead stream.
+- Safety: https only and no private, loopback, link-local or metadata
+  addresses, checked at connect time (defeats DNS rebinding); redirects are not
+  followed; 10 second timeout. `REALTIME_WEBHOOK_ALLOW_PRIVATE=true` relaxes
+  this for development only.
+- Secrets: generated when a rule gets a URL; returned once by add or update
+  (`webhookSecret`) and when `rotateWebhookSecret: true` is sent; never by
+  reads. Workers cache rule targets for 15 seconds, so a rotation or removed
+  URL applies within that time; events for a rule with no URL are dropped.
+- Run: `pnpm start:webhooks` (admin port `REALTIME_WEBHOOK_ADMIN_PORT`, default
+  4143, `/healthz` and `/metrics`). Metrics: `realtime_webhook_events_total{result}`,
+  `realtime_webhook_deliveries_total{result}`.
+
 ### Sample app
 
 `fimidx-realtime/sample/` is a browser chat on the SDK: a token route built

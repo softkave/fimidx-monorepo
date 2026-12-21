@@ -225,6 +225,10 @@ export type AddRealtimeRuleArgs = {
    */
   publishRatePerSec?: number;
   webhookEvents?: Array<RealtimeWebhookEvent>;
+  /**
+   * Receives signed batches of `webhookEvents`. https only (default null).
+   */
+  webhookUrl?: string | null;
   allowedOrigins?: Array<string> | null;
   yjsMode?: RealtimeYjsMode;
   /**
@@ -265,12 +269,20 @@ export type RealtimeRule = {
    */
   publishRatePerSec: number;
   webhookEvents: Array<RealtimeWebhookEvent>;
+  /**
+   * Receives signed batches of `webhookEvents`. https only (default null).
+   */
+  webhookUrl: string | null;
   allowedOrigins: Array<string> | null;
   yjsMode: RealtimeYjsMode;
   /**
    * No presence or per-member events, for huge rooms.
    */
   broadcastOnly: boolean;
+  /**
+   * HMAC secret for webhook signatures. Returned only when it is created or rotated.
+   */
+  webhookSecret?: string;
   /**
    * The ISO 8601 date string
    */
@@ -775,12 +787,20 @@ export type UpdateRealtimeRuleFields = {
    */
   publishRatePerSec?: number;
   webhookEvents?: Array<RealtimeWebhookEvent>;
+  /**
+   * Receives signed batches of `webhookEvents`. https only (default null).
+   */
+  webhookUrl?: string | null;
   allowedOrigins?: Array<string> | null;
   yjsMode?: RealtimeYjsMode;
   /**
    * No presence or per-member events, for huge rooms.
    */
   broadcastOnly?: boolean;
+  /**
+   * Issue a new webhook signing secret, returned once in the response.
+   */
+  rotateWebhookSecret?: boolean;
 };
 export type UpdateRealtimeRuleArgs = {
   /**

@@ -56,6 +56,7 @@ export function RealtimeRuleForm(props: {
     defaultValues: rule ? realtimeRuleToForm(rule) : emptyRealtimeRuleForm(),
   });
   const historyEnabled = form.watch("historyEnabled");
+  const hasWebhookUrl = form.watch("webhookUrl").trim() !== "";
   const add = useMutationHandler(addRealtimeRule);
   const update = useMutationHandler(updateRealtimeRule);
 
@@ -259,6 +260,21 @@ export function RealtimeRuleForm(props: {
             </FormItem>
           )}
         />
+        {textField(
+          "webhookUrl",
+          "Webhook URL",
+          "Signed batches of the events above are POSTed here. https only. Leave empty to turn webhooks off.",
+          { className: "font-mono", placeholder: "https://api.example.com/hooks/realtime" },
+        )}
+        {rule && hasWebhookUrl && (
+          <>
+            {switchField(
+              "rotateWebhookSecret",
+              "Issue a new signing secret",
+              "The current secret stops working immediately. The new one is shown once after saving.",
+            )}
+          </>
+        )}
         <Button
           type="submit"
           className="w-full"

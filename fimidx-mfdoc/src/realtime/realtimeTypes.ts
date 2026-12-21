@@ -134,6 +134,17 @@ function ruleSettingsFields(required: boolean) {
         }),
       }),
     }),
+    webhookUrl: field({
+      required,
+      data: mfdocConstruct.constructOrCombination({
+        types: [
+          string(
+            'Receives signed batches of `webhookEvents`. https only (default null).',
+          ),
+          mfdocConstruct.constructNull({}),
+        ],
+      }),
+    }),
     allowedOrigins: field({
       required,
       data: mfdocConstruct.constructOrCombination({
@@ -165,6 +176,12 @@ export const kRealtimeRule = mfdocConstruct.constructObject<IRealtimeRule>({
     groupId: field({required: true, data: string()}),
     pattern: field({required: true, data: kRealtimeRoomPattern}),
     ...ruleSettingsFields(true),
+    webhookSecret: field({
+      required: false,
+      data: string(
+        'HMAC secret for webhook signatures. Returned only when it is created or rotated.',
+      ),
+    }),
     ...kAudit,
   } as never,
 });

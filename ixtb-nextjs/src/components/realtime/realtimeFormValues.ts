@@ -49,6 +49,10 @@ export interface RealtimeRuleFormValues {
   /** Empty to allow any origin the key allows. */
   origins: string;
   webhookEvents: RealtimeWebhookEvent[];
+  /** Empty for no webhooks. */
+  webhookUrl: string;
+  /** Edit only: issue a new signing secret. */
+  rotateWebhookSecret: boolean;
 }
 
 export type FormResult<TArgs, TValues> =
@@ -167,6 +171,7 @@ const kRuleFields: Record<string, keyof RealtimeRuleFormValues> = {
   yjsMode: "yjsMode",
   allowedOrigins: "origins",
   webhookEvents: "webhookEvents",
+  webhookUrl: "webhookUrl",
 };
 
 function ruleField(path: (string | number)[]): keyof RealtimeRuleFormValues {
@@ -193,6 +198,8 @@ export function emptyRealtimeRuleForm(): RealtimeRuleFormValues {
     yjsMode: "none",
     origins: "",
     webhookEvents: [],
+    webhookUrl: "",
+    rotateWebhookSecret: false,
   };
 }
 
@@ -216,6 +223,8 @@ export function realtimeRuleToForm(
     yjsMode: rule.yjsMode,
     origins: rule.allowedOrigins?.join("\n") ?? "",
     webhookEvents: [...rule.webhookEvents],
+    webhookUrl: rule.webhookUrl ?? "",
+    rotateWebhookSecret: false,
   };
 }
 
@@ -238,6 +247,7 @@ function ruleSettings(values: RealtimeRuleFormValues) {
     yjsMode: values.yjsMode,
     allowedOrigins: origins.length ? origins : null,
     webhookEvents: values.webhookEvents,
+    webhookUrl: values.webhookUrl.trim() || null,
   };
 }
 
@@ -257,7 +267,17 @@ export function toUpdateRealtimeRuleArgs(
   rule: IRealtimeRule,
   values: RealtimeRuleFormValues,
 ): FormResult<UpdateRealtimeRuleEndpointArgs, RealtimeRuleFormValues> {
-  const args = { projectId, ruleId: rule.id, update: ruleSettings(values) };
+  const settings = ruleSettings(values);
+  const args = {
+    projectId,
+    ruleId: rule.id,
+    update: {
+      ...settings,
+      ...(values.rotateWebhookSecret && settings.webhookUrl
+        ? { rotateWebhookSecret: true }
+        : {}),
+    },
+  };
   const parsed = updateRealtimeRuleEndpointSchema.safeParse(args);
   return parsed.success
     ? { args }

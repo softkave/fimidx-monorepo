@@ -11,7 +11,9 @@
   "scripts": {
     "compile": "rm -rf build && tsc",
     "start": "node build/index.js",
+    "start:webhooks": "node build/webhookMain.js",
     "dev": "pnpm compile && env-cmd -f .env.local node build/index.js",
+    "dev:webhooks": "pnpm compile && env-cmd -f .env.local node build/webhookMain.js",
     "test": "env-cmd -f .env.test vitest run",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.test.json",
     "compile:deps": "pnpm -C ../fimidx-core compile && pnpm -C ../fimidx-js compile",

@@ -1,24 +1,31 @@
 import type { Redis } from "ioredis";
 import { kPresenceLuaHelpers } from "./presence.js";
+import { kWebhookLuaHelpers, type RealtimeWebhookMembership } from "./webhooks.js";
 import { matchRoomPattern } from "./rooms.js";
 import type { RealtimeRedisKeys } from "./redisKeys.js";
 
 /**
  * Records `connection -> node` in the room's member hash, indexes it under
- * the node and bumps the project's room count, all or nothing. Returns the
- * room's connection count, or -1 if the record already existed.
+ * the node and bumps the project's room count, all or nothing, emitting any
+ * webhook events in the same step. Returns the room's connection count, or -1
+ * if the record already existed. KEYS: 1 members, 2 node memberships, 3 room
+ * counts, 4 webhook stream. ARGV: 1 connection, 2 node, 3 field, 4 record
+ * JSON, 5 room, 6 now.
  */
-const kJoinScript = `
+const kJoinScript = `${kWebhookLuaHelpers}
 if redis.call("HSETNX", KEYS[1], ARGV[1], ARGV[2]) == 0 then return -1 end
 redis.call("HSET", KEYS[2], ARGV[3], ARGV[4])
-return redis.call("HINCRBY", KEYS[3], ARGV[5], 1)`;
+local n = redis.call("HINCRBY", KEYS[3], ARGV[5], 1)
+whJoined(KEYS[4], cjson.decode(ARGV[4]), n, ARGV[6])
+return n`;
 
 /**
  * Reverses a join, including the connection's presence (with a leave diff).
- * KEYS: 1 members, 2 node memberships, 3 room counts, 4 presence, 5 channel.
- * Returns the remaining count, or -1 if not a member.
+ * KEYS: 1 members, 2 node memberships, 3 room counts, 4 presence, 5 channel,
+ * 6 webhook stream. Returns the remaining count, or -1 if not a member.
  */
-const kLeaveScript = `${kPresenceLuaHelpers}
+const kLeaveScript = `${kPresenceLuaHelpers}${kWebhookLuaHelpers}
+local raw = redis.call("HGET", KEYS[2], ARGV[2])
 presenceRemove(KEYS[4], KEYS[5], ARGV[1], ARGV[4])
 if redis.call("HDEL", KEYS[1], ARGV[1]) == 0 then
   redis.call("HDEL", KEYS[2], ARGV[2])
@@ -27,6 +34,7 @@ end
 redis.call("HDEL", KEYS[2], ARGV[2])
 local n = redis.call("HINCRBY", KEYS[3], ARGV[3], -1)
 if n <= 0 then redis.call("HDEL", KEYS[3], ARGV[3]) end
+if raw then whLeft(KEYS[6], cjson.decode(raw), n, ARGV[4]) end
 return n`;
 
 /**
@@ -36,7 +44,7 @@ return n`;
  * removed, or -1 if the node is alive. ARGV[3] is the current time in ms,
  * stamped on the leave diffs published for removed presence.
  */
-const kCleanupScript = `${kPresenceLuaHelpers}
+const kCleanupScript = `${kPresenceLuaHelpers}${kWebhookLuaHelpers}
 if ARGV[2] ~= "1" and redis.call("EXISTS", KEYS[1]) == 1 then return -1 end
 local entries = redis.call("HGETALL", KEYS[2])
 local removed = 0
@@ -47,6 +55,7 @@ for i = 2, #entries, 2 do
     redis.call("HDEL", v.m, v.i)
     local n = redis.call("HINCRBY", v.c, v.r, -1)
     if n <= 0 then redis.call("HDEL", v.c, v.r) end
+    if v.wk then whLeft(v.wk, v, n, ARGV[3]) end
     removed = removed + 1
   end
 end
@@ -59,6 +68,8 @@ export interface RealtimeMembershipRecord {
   projectId: string;
   room: string;
   connectionId: string;
+  /** Webhook events this connection's join and leave produce. */
+  webhook?: RealtimeWebhookMembership;
 }
 
 interface StoredRecord {
@@ -72,6 +83,11 @@ interface StoredRecord {
   /** Presence hash and room channel, so cleanup can publish leave diffs. */
   pr: string;
   ch: string;
+  /** Webhook stream, rule, event flags and member payload (if any). */
+  wk?: string;
+  wr?: string;
+  wf?: string;
+  wd?: string;
 }
 
 /**
@@ -131,19 +147,29 @@ export class RealtimeMembershipRegistry {
       p: projectId,
       pr: this.keys.roomPresence(projectId, room),
       ch: this.keys.roomChannel(projectId, room),
+      ...(record.webhook
+        ? {
+            wk: this.keys.webhookStream(),
+            wr: record.webhook.ruleId,
+            wf: record.webhook.flags,
+            wd: record.webhook.data,
+          }
+        : {}),
     };
     return Number(
       await this.redis.eval(
         kJoinScript,
-        3,
+        4,
         members,
         this.keys.nodeMemberships(this.nodeId),
         counts,
+        this.keys.webhookStream(),
         connectionId,
         this.nodeId,
         this.field(record),
         JSON.stringify(value),
         room,
+        String(Date.now()),
       ),
     );
   }
@@ -153,12 +179,13 @@ export class RealtimeMembershipRegistry {
     return Number(
       await this.redis.eval(
         kLeaveScript,
-        5,
+        6,
         this.keys.roomMembers(projectId, room),
         this.keys.nodeMemberships(this.nodeId),
         this.keys.projectRoomCounts(projectId),
         this.keys.roomPresence(projectId, room),
         this.keys.roomChannel(projectId, room),
+        this.keys.webhookStream(),
         connectionId,
         this.field(record),
         room,

@@ -16,6 +16,13 @@ import { WrapLoader } from "../internal/wrap-loader";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "../ui/dialog";
+import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
@@ -97,6 +104,7 @@ export function RealtimeRules(props: { projectId: string }) {
   const { projectId } = props;
   const rulesHook = useGetRealtimeRules(projectId);
   const [editing, setEditing] = useState<IRealtimeRule | "new" | null>(null);
+  const [secret, setSecret] = useState<string | null>(null);
   const refresh = () => rulesHook.mutate();
 
   return (
@@ -147,14 +155,30 @@ export function RealtimeRules(props: { projectId: string }) {
             key={editing === "new" ? "new" : editing.id}
             projectId={projectId}
             rule={editing === "new" ? undefined : editing}
-            onSubmitComplete={() => {
+            onSubmitComplete={(saved) => {
               toast.success(editing === "new" ? "Rule added" : "Rule saved");
+              // Only a new or rotated secret comes back; it can't be read again.
+              if (saved.webhookSecret) setSecret(saved.webhookSecret);
               setEditing(null);
               refresh();
             }}
           />
         )}
       </RealtimeFormSheet>
+      <Dialog open={secret !== null} onOpenChange={(open) => !open && setSecret(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Webhook signing secret</DialogTitle>
+            <DialogDescription>
+              Copy it now; it won&apos;t be shown again. Use it to verify the
+              x-fimidx-signature header on each delivery.
+            </DialogDescription>
+          </DialogHeader>
+          <code className="block break-all rounded-md border p-3 text-sm">
+            {secret}
+          </code>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

@@ -1,5 +1,5 @@
 import WebSocket from "ws";
-import { kRealtimeProtocol, type IRealtimeTokenClaims } from "fimidx-core/definitions/realtime";
+import { kRealtimeProtocol, type IRealtimeRule, type IRealtimeTokenClaims } from "fimidx-core/definitions/realtime";
 import type { RealtimeServerFrame } from "fimidx-core/definitions/realtimeProtocol";
 import type { AddRealtimeRuleArgs } from "fimidx-core/serverHelpers/realtime/realtimeRules";
 import {
@@ -155,6 +155,8 @@ export interface TestTenant {
   project: ReturnType<typeof makeRealtimeTestProject>;
   kid: string;
   keyPair: RealtimeTestKeyPair;
+  /** The seeded rules; `webhookSecret` is present when a rule has a URL. */
+  rules: IRealtimeRule[];
   token(overrides?: Partial<IRealtimeTokenClaims>): string;
   claims(overrides?: Partial<IRealtimeTokenClaims>): IRealtimeTokenClaims;
 }
@@ -167,7 +169,7 @@ export async function seedTenant(params: {
   redis?: Parameters<typeof seedRealtimePolicy>[0]["redis"];
 } = {}): Promise<TestTenant> {
   const project = makeRealtimeTestProject();
-  const { key, keyPair } = await seedRealtimePolicy({
+  const { key, keyPair, rules } = await seedRealtimePolicy({
     project,
     rules: params.rules ?? [
       { pattern: "doc:*", clientPublish: true },
@@ -185,6 +187,7 @@ export async function seedTenant(params: {
     project,
     kid: key.kid,
     keyPair,
+    rules,
     claims,
     token: (overrides) =>
       signRealtimeTestToken({ keyPair, kid: key.kid, claims: claims(overrides) }),

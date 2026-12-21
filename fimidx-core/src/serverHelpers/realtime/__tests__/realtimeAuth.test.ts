@@ -265,6 +265,7 @@ describe("realtime room authorization", () => {
     maxPayloadBytes: 64 * 1024,
     publishRatePerSec: 20,
     webhookEvents: [],
+    webhookUrl: null,
     allowedOrigins: null,
     yjsMode: "none" as const,
     broadcastOnly: false,

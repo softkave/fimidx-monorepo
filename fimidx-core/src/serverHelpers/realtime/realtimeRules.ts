@@ -16,6 +16,7 @@ import {
   updateRealtimeRuleSchema,
 } from "../../definitions/realtimeApi.js";
 import { findConflictingRulePattern } from "../../realtime/rooms.js";
+import { generateCallbackSigningSecret } from "../callback/callbackSignature.js";
 import { createDefaultStorage } from "../../storage/config.js";
 import type { IObjStorage } from "../../storage/types.js";
 import {
@@ -109,7 +110,13 @@ export async function addRealtimeRule(params: {
       );
       assertNoConflict(existing, args.pattern);
 
-      const record: IRealtimeRuleObjRecord = args;
+      const webhookSecret = args.webhookUrl
+        ? generateCallbackSigningSecret()
+        : undefined;
+      const record: IRealtimeRuleObjRecord = {
+        ...args,
+        ...(webhookSecret ? { webhookSecret } : {}),
+      };
       const { newObjs } = await storage.bulkUpsert({
         items: [record],
         conflictOnKeys: [],
@@ -126,7 +133,10 @@ export async function addRealtimeRule(params: {
         new OwnServerError("Failed to add realtime rule", 500)
       );
       await notifyRealtimePolicyChanged(projectId, params.redis);
-      return objToRealtimeRule(newObjs[0]);
+      return {
+        ...objToRealtimeRule(newObjs[0]),
+        ...(webhookSecret ? { webhookSecret } : {}),
+      };
     },
     params.redis
   );
@@ -143,15 +153,21 @@ export async function updateRealtimeRule(params: {
 }): Promise<IRealtimeRule> {
   const { projectId, ruleId, by, byType } = params;
   const storage = params.storage ?? createDefaultStorage();
-  const args = updateRealtimeRuleSchema.parse(params.args);
+  const { rotateWebhookSecret, ...args } = updateRealtimeRuleSchema.parse(
+    params.args
+  );
 
   return withRealtimePolicyLock(
     projectId,
     async () => {
-      const rules = (await readRuleObjs(projectId, storage)).map(
-        objToRealtimeRule
-      );
+      const objs = await readRuleObjs(projectId, storage);
+      const rules = objs.map(objToRealtimeRule);
       const current = rules.find((rule) => rule.id === ruleId);
+      const currentSecret = (
+        objs.find((obj) => obj.id === ruleId)?.objRecord as
+          | IRealtimeRuleObjRecord
+          | undefined
+      )?.webhookSecret;
       assert.ok(
         current,
         new OwnServerError("Realtime rule not found", kOwnServerErrorCodes.NotFound)
@@ -167,7 +183,23 @@ export async function updateRealtimeRule(params: {
         );
       }
 
-      const record: IRealtimeRuleObjRecord = next;
+      // Keep the secret while a URL is set; issue one when there is none or
+      // when rotation is requested, and show it only in this response.
+      let webhookSecret: string | undefined;
+      let revealedSecret: string | undefined;
+      if (next.webhookUrl) {
+        if (rotateWebhookSecret || !currentSecret) {
+          webhookSecret = generateCallbackSigningSecret();
+          revealedSecret = webhookSecret;
+        } else {
+          webhookSecret = currentSecret;
+        }
+      }
+
+      const record: IRealtimeRuleObjRecord = {
+        ...next,
+        ...(webhookSecret ? { webhookSecret } : {}),
+      };
       const { updatedObjs } = await storage.update({
         query: {
           metaQuery: { id: { eq: ruleId }, projectId: { eq: projectId } },
@@ -181,12 +213,41 @@ export async function updateRealtimeRule(params: {
         shouldIndex: false,
       });
       await notifyRealtimePolicyChanged(projectId, params.redis);
-      return updatedObjs[0]
+      const rule = updatedObjs[0]
         ? objToRealtimeRule(updatedObjs[0])
         : { ...current, ...next };
+      return { ...rule, ...(revealedSecret ? { webhookSecret: revealedSecret } : {}) };
     },
     params.redis
   );
+}
+
+export interface RealtimeWebhookTarget {
+  ruleId: string;
+  url: string;
+  secret: string;
+}
+
+/**
+ * Where and how to deliver one rule's webhooks. Null once the rule is gone or
+ * has no URL or secret, so queued events for it are dropped.
+ */
+export async function getRealtimeWebhookTarget(params: {
+  projectId: string;
+  ruleId: string;
+  storage?: IObjStorage;
+}): Promise<RealtimeWebhookTarget | null> {
+  const storage = params.storage ?? createDefaultStorage();
+  const obj = (await readRuleObjs(params.projectId, storage)).find(
+    (candidate) => candidate.id === params.ruleId
+  );
+  const record = obj?.objRecord as IRealtimeRuleObjRecord | undefined;
+  if (!record?.webhookUrl || !record.webhookSecret) return null;
+  return {
+    ruleId: params.ruleId,
+    url: record.webhookUrl,
+    secret: record.webhookSecret,
+  };
 }
 
 export async function deleteRealtimeRule(params: {

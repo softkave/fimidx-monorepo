@@ -58,7 +58,11 @@ export const addRealtimeRuleSchema = realtimeRuleSettingsSchema.extend({
 
 export const updateRealtimeRuleSchema = realtimeRuleSettingsSchema
   .partial()
-  .extend({ pattern: realtimeRoomPatternSchema.optional() });
+  .extend({
+    pattern: realtimeRoomPatternSchema.optional(),
+    /** Issues a new webhook signing secret, returned once in the response. */
+    rotateWebhookSecret: z.boolean().optional(),
+  });
 
 export type AddRealtimeRuleArgs = z.input<typeof addRealtimeRuleSchema>;
 export type UpdateRealtimeRuleArgs = z.input<typeof updateRealtimeRuleSchema>;

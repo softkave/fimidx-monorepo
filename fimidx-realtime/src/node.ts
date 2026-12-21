@@ -39,6 +39,11 @@ import {
   renewRealtimeConnectionSlots,
 } from "fimidx-core/realtime/limits";
 import {
+  wantsClientEventWebhook,
+  webhookMembershipFor,
+  type RealtimeWebhookMembership,
+} from "fimidx-core/realtime/webhooks";
+import {
   historyFrame,
   readRealtimeHistory,
   readRealtimeReplay,
@@ -94,6 +99,8 @@ interface Membership {
   removed?: boolean;
   /** The token and rule allow presence here: diffs are delivered and it's announced. */
   presence: boolean;
+  /** Webhook events this membership's join and leave produce. */
+  webhook?: RealtimeWebhookMembership;
   /** Last state this connection set, restored if Redis loses its presence. */
   presenceState?: Record<string, unknown>;
 }
@@ -928,6 +935,12 @@ export class RealtimeNode {
         op: "presence",
         origin: conn.origin,
       }).ok,
+      webhook: webhookMembershipFor(decision.rule, {
+        connectionId: conn.id,
+        sub: identity.claims.sub,
+        info: identity.claims.info,
+        meta: identity.claims.meta,
+      }),
     };
     conn.rooms.set(frame.room, membership);
     let wm: { epoch: string; seq: string };
@@ -939,6 +952,7 @@ export class RealtimeNode {
         projectId: pid,
         room: frame.room,
         connectionId: conn.id,
+        webhook: membership.webhook,
       });
       if (membership.removed) this.recordLeave(pid, membership, conn.id);
       else if (membership.presence) {
@@ -1150,6 +1164,7 @@ export class RealtimeNode {
         exclude: frame.echo ? [] : [conn.id],
         ephemeral: frame.ephemeral,
         history: rule.history,
+        webhookRuleId: wantsClientEventWebhook(rule) ? rule.id : undefined,
       });
       this.metrics.inc("realtime_publishes_total", { source: "socket" });
       this.usage.add(claims.pid, "publishes", 1);
@@ -1561,6 +1576,7 @@ export class RealtimeNode {
           projectId: local.projectId,
           room: local.room,
           connectionId: member.conn.id,
+          webhook: member.webhook,
         });
       }
     }

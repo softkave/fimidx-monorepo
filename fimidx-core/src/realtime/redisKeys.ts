@@ -140,6 +140,26 @@ export class RealtimeRedisKeys {
     return `${this.prefix}rt:wh`;
   }
 
+  /** Entries waiting for a retry, scored by when they are due. */
+  webhookRetry() {
+    return `${this.prefix}rt:wh:retry`;
+  }
+
+  /** Delivery attempts so far, by stream entry ID. */
+  webhookAttempts() {
+    return `${this.prefix}rt:wh:att`;
+  }
+
+  /** Entries given up on after the last attempt. */
+  webhookDead() {
+    return `${this.prefix}rt:wh:dead`;
+  }
+
+  /** Recent delivery results for a project. */
+  webhookLog(projectId: string) {
+    return `${this.prefix}rt:wh:log:${projectId}`;
+  }
+
   subjectIndex(projectId: string, sub: string) {
     return `${this.prefix}rt:subidx:${projectId}:${hashPart(sub)}`;
   }

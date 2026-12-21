@@ -201,6 +201,13 @@ export const updateRealtimeRuleSchema = endpoint({
           fields: {
             pattern: field({required: false, data: kRealtimeRoomPattern}),
             ...kRealtimeRuleSettingsInput,
+            rotateWebhookSecret: field({
+              required: false,
+              data: mfdocConstruct.constructBoolean({
+                description:
+                  'Issue a new webhook signing secret, returned once in the response.',
+              }),
+            }),
           },
         }),
       }),

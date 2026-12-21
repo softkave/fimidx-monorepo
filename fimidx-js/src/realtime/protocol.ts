@@ -214,8 +214,12 @@ export type RealtimeServerFrame =
       op: 'history';
       id: string;
       room: string;
+      /** Oldest first. */
       items: RealtimeHistoryItem[];
+      /** Older retained events exist before the first item. */
       hasMore: boolean;
+      /** Events are missing in range (deleted or lost): resync, don't replay. */
+      gap?: boolean;
     }
   | {op: 'resync_required'; room: string; reason?: string};
 

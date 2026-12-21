@@ -267,6 +267,36 @@ to receive `presence.diff` frames and to get `presence` in `joined`.
 - Known gap: reducing a token's `presence` grant on refresh doesn't hide
   existing presence until the member leaves the room.
 
+### History
+
+Opt-in per rule (`history: {maxLength, retentionSec}`). A socket reads it with
+`history {room, before?, limit}` after joining; both the rule and a `history`
+grant are required (`history_unavailable` when the rule has none).
+
+- Storage: one Redis stream per room with explicit `<seq>-0` IDs, written by the
+  publish script (`MAXLEN`, a time index for trimming by age, idle expiry).
+  Ephemeral events are never stored. Reads also hide entries older than the
+  rule's *current* retention, so shrinking it takes effect immediately.
+- Pages come back oldest first; `before` is an exclusive sequence and pages back.
+  `limit` is capped by the rule's `maxLength` and a page by 512 KiB (`hasMore`
+  is set when the cap cuts a page short). Reads are limited to 5 per second per
+  connection.
+- `gap: true` means events in the returned range are missing: a subject's events
+  were deleted, or the newest event isn't the room's latest (history lost,
+  restarted, or everything expired). Plain trimming from the old end is not a
+  gap. Callers that need a contiguous record (resume) must resync from their
+  snapshot when `gap` is set.
+- Subject deletion: when a client publishes into a history room the script adds
+  `<room>\0<seq>` to a per-subject sorted set (`subjectIndex`). Deleting by `sub`
+  (`deleteRealtimeSubjectEvents`) `XDEL`s those entries in every room of the
+  project, in batches, and is safe to repeat while the subject still publishes.
+  Server publishes have no subject and are never indexed. The index holds at
+  most 200k entries per subject and 7 days; entries trimmed from the stream
+  linger in it until then (deleting them is a no-op). The publish script now
+  touches a key outside the room's hash tag, so Redis Cluster isn't supported;
+  use a single primary or Sentinel.
+- SDK: `room.history({before?, limit?})` resolves `{items, hasMore, gap}`.
+
 ### Sample app
 
 `fimidx-realtime/sample/` is a browser chat on the SDK: a token route built

@@ -13,17 +13,27 @@ import type { RealtimeRedisKeys } from "./redisKeys.js";
 
 export type RealtimeSender = z.infer<typeof realtimeSenderSchema>;
 
+/** Placeholder key for the subject index when a publish has no subject. */
+const kNoSubject = "\u0000none";
+/** History retention is at most 7 days; the subject index never needs more. */
+const kSubjectIndexMaxAgeMs = 7 * 24 * 60 * 60 * 1000;
+/** Per-subject cap, so a chatty user can't grow the index without bound. */
+const kSubjectIndexMaxEntries = 200_000;
+
 /** Room metadata (epoch, seq) outlives idle history so sequences continue. */
 const kRoomMetaIdleTtlMs = 7 * 24 * 60 * 60 * 1000;
 
 /**
  * Atomic per-room publish. All keys share the room hash tag.
  *
- * KEYS: 1 meta, 2 dedupe (may be unused), 3 history, 4 history times
+ * KEYS: 1 meta, 2 dedupe (may be unused), 3 history, 4 history times,
+ *       5 subject index (unused without history or a client publisher)
  * ARGV: 1 channel, 2 fingerprint ("" = no dedupe), 3 nowMs, 4 dedupeTtlMs,
  *       5 historyMaxLen (0 = off), 6 historyRetentionMs, 7 newEpoch,
  *       8 event (JSON string), 9 data (JSON), 10 from (JSON),
- *       11 exclude (JSON array), 12 ephemeral ("1"/"0"), 13 metaTtlMs
+ *       11 exclude (JSON array), 12 ephemeral ("1"/"0"), 13 metaTtlMs,
+ *       14 publisher sub or "", 15 room, 16 index max age ms,
+ *       17 index max entries
  *
  * Returns {"ok", epoch, seq} | {"dup", epoch, seq} | {"conflict"} |
  * {"ephemeral"} | {"wrongtype", key}.
@@ -37,6 +47,7 @@ if not typeOk(KEYS[1], "hash") then return {"wrongtype", "meta"} end
 if not typeOk(KEYS[2], "string") then return {"wrongtype", "dedupe"} end
 if not typeOk(KEYS[3], "stream") then return {"wrongtype", "history"} end
 if not typeOk(KEYS[4], "zset") then return {"wrongtype", "historyTimes"} end
+if not typeOk(KEYS[5], "zset") then return {"wrongtype", "subjectIndex"} end
 
 local channel = ARGV[1]
 local fingerprint = ARGV[2]
@@ -92,6 +103,16 @@ if histMax > 0 then
   end
   redis.call("PEXPIRE", KEYS[3], histRetention)
   redis.call("PEXPIRE", KEYS[4], histRetention)
+  if ARGV[14] ~= "" then
+    -- Lets a user's events be found and deleted without scanning rooms.
+    -- Entries trimmed from the stream linger here until they age out.
+    redis.call("ZADD", KEYS[5], now, ARGV[15] .. "\0" .. seq)
+    redis.call("ZREMRANGEBYSCORE", KEYS[5], "-inf", "(" .. (now - ARGV[16]))
+    redis.call("ZREMRANGEBYRANK", KEYS[5], 0, -(ARGV[17] + 1))
+    if redis.call("PTTL", KEYS[5]) < histRetention then
+      redis.call("PEXPIRE", KEYS[5], histRetention)
+    end
+  end
 end
 
 if fingerprint ~= "" then
@@ -185,12 +206,13 @@ export async function publishToRoom(
       ? fingerprintPublish({ event: input.event, dataJson, excludeJson })
       : "";
   const history = input.ephemeral ? null : input.history ?? null;
+  const subject = "sub" in input.from ? input.from.sub : "";
 
   let reply: unknown;
   try {
     reply = await redis.eval(
       kPublishScript,
-      4,
+      5,
       keys.roomMeta(projectId, room),
       keys.roomDedupe(
         projectId,
@@ -200,6 +222,7 @@ export async function publishToRoom(
       ),
       keys.roomHistory(projectId, room),
       keys.roomHistoryTimes(projectId, room),
+      keys.subjectIndex(projectId, subject || kNoSubject),
       keys.roomChannel(projectId, room),
       fingerprint,
       String(nowMs),
@@ -214,7 +237,11 @@ export async function publishToRoom(
       input.ephemeral ? "1" : "0",
       String(
         Math.max(kRoomMetaIdleTtlMs, (history?.retentionSec ?? 0) * 1000)
-      )
+      ),
+      history ? subject : "",
+      room,
+      String(kSubjectIndexMaxAgeMs),
+      String(kSubjectIndexMaxEntries)
     );
   } catch (error) {
     throw new RealtimePublishUncertainError(error);

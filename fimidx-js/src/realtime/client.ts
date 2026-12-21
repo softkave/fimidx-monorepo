@@ -290,6 +290,15 @@ export class RealtimeRoom<M extends RealtimeEventMap = RealtimeEventMap> {
   }
 
   /**
+   * Retained events, oldest first. Pass the first item's `seq` as `before` to
+   * page back. `gap` means events in range are missing (deleted or lost), so
+   * the list is not a complete record.
+   */
+  history(options: {before?: string; limit?: number} = {}) {
+    return this.client._history(this, options);
+  }
+
+  /**
    * Sets this connection's presence state (replacing the previous one). It is
    * re-announced after reconnects. Resolves once the server accepts it, or
    * immediately when offline, since it is sent once the room is joined.
@@ -586,6 +595,35 @@ export class RealtimeClient {
     return this.sendPresence(room);
   }
 
+  /** @internal */
+  async _history(room: AnyRoom, options: {before?: string; limit?: number}) {
+    if (this.status === 'ended') throw this.endedError();
+    if (room.state !== 'joined' || this.status !== 'open') {
+      throw new RealtimeRequestError(
+        'not_joined',
+        'Join the room before reading history',
+        true,
+      );
+    }
+    const id = this.requestId('h');
+    this.send({
+      op: 'history',
+      id,
+      room: room.name,
+      ...(options.before ? {before: options.before} : {}),
+      ...(options.limit ? {limit: options.limit} : {}),
+    });
+    const frame = await this.request(id);
+    if (frame.op !== 'history') {
+      throw new RealtimeRequestError('unavailable', 'Unexpected reply', true);
+    }
+    return {
+      items: frame.items,
+      hasMore: frame.hasMore,
+      gap: frame.gap === true,
+    };
+  }
+
   private sendPresence(room: AnyRoom) {
     const id = this.requestId('p');
     if (!this.send({
@@ -845,6 +883,10 @@ export class RealtimeClient {
           },
           this.reportError,
         );
+        return;
+      case 'history':
+        this.pending.get(frame.id)?.resolve(frame);
+        this.pending.delete(frame.id);
         return;
       case 'presence.diff':
         this.rooms.get(frame.room)?._presenceDiff(frame, this.reportError);

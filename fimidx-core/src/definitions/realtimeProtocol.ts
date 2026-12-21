@@ -267,8 +267,12 @@ export const realtimeServerFrameSchema = z.discriminatedUnion("op", [
       op: z.literal("history"),
       id: z.string(),
       room: z.string(),
+      /** Oldest first. */
       items: z.array(realtimeHistoryItemSchema),
+      /** Older retained events exist before the first item. */
       hasMore: z.boolean(),
+      /** Events are missing in range (deleted or lost); resync instead of replaying. */
+      gap: z.boolean().optional(),
     })
     .strict(),
   z

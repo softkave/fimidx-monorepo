@@ -38,6 +38,7 @@ import {
   releaseRealtimeConnectionSlot,
   renewRealtimeConnectionSlots,
 } from "fimidx-core/realtime/limits";
+import { historyFrame, readRealtimeHistory } from "fimidx-core/realtime/history";
 import { RealtimeMembershipRegistry } from "fimidx-core/realtime/membership";
 import {
   presenceDiffFromEnvelope,
@@ -109,6 +110,7 @@ interface Connection {
   nextIndex: number;
   publishBuckets: Map<string, LocalTokenBucket>;
   presenceBucket?: LocalTokenBucket;
+  historyBucket?: LocalTokenBucket;
   bytesBucket: LocalTokenBucket;
   /** Rate-limit errors for dropped inbound frames are throttled to one per second. */
   lastBytesErrorAt: number;
@@ -847,7 +849,7 @@ export class RealtimeNode {
       case "presence.set":
         return this.setPresence(conn, frame);
       case "history":
-        return this.sendError(conn, kRealtimeErrorCodes.historyUnavailable, "History is not enabled yet", frame.id, frame.room);
+        return this.readHistory(conn, frame);
     }
   }
 
@@ -1138,6 +1140,55 @@ export class RealtimeNode {
       connectionId: conn.id,
       expiresAt: next.expiresAt,
     });
+  }
+
+  // --- History ---
+
+  private async readHistory(
+    conn: Connection,
+    frame: Extract<RealtimeClientFrame, { op: "history" }>
+  ) {
+    const { claims } = conn.identity!;
+    if (!conn.rooms.has(frame.room)) {
+      return this.sendError(conn, kRealtimeErrorCodes.notJoined, "Join the room before reading history", frame.id, frame.room);
+    }
+
+    const rules = await this.policy.getRules(claims.pid);
+    const decision = authorizeRoomOp({
+      rules,
+      grants: claims.grants,
+      room: frame.room,
+      op: "history",
+      origin: conn.origin,
+    });
+    if (!decision.ok) {
+      if (decision.reason === "op_disabled") {
+        return this.sendError(conn, kRealtimeErrorCodes.historyUnavailable, "History is not enabled for this room", frame.id, frame.room);
+      }
+
+      return this.sendDenied(conn, decision.reason, frame.id, frame.room);
+    }
+
+    conn.historyBucket ??= new LocalTokenBucket(
+      kRealtimeLimits.historyReadsPerSec,
+      kRealtimeLimits.historyReadsPerSec * 2
+    );
+    const allowed = conn.historyBucket.consume();
+    if (!allowed.allowed) {
+      this.metrics.inc("realtime_rate_limited_total", { scope: "connection_history" });
+      return this.sendError(conn, kRealtimeErrorCodes.rateLimited, "Reading history too fast", frame.id, frame.room, allowed.retryAfterMs);
+    }
+
+    const history = decision.rule.history!;
+    const page = await readRealtimeHistory(this.ctx, {
+      projectId: claims.pid,
+      room: frame.room,
+      before: frame.before,
+      limit: Math.min(frame.limit, history.maxLength),
+      retentionMs: history.retentionSec * 1000,
+    });
+    this.metrics.inc("realtime_history_reads_total");
+    this.send(conn, historyFrame(frame.id, frame.room, page));
   }
 
   // --- Presence ---

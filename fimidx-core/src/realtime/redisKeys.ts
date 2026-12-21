@@ -84,6 +84,11 @@ export class RealtimeRedisKeys {
     return `${this.prefix}rt:rooms:${projectId}`;
   }
 
+  /** Hash of room -> connections currently joined, per project. */
+  projectRoomCounts(projectId: string) {
+    return `${this.prefix}rt:roomcount:${projectId}`;
+  }
+
   revokedJti(projectId: string, jti: string) {
     return `${this.prefix}rt:rev:${projectId}:jti:${hashPart(jti)}`;
   }

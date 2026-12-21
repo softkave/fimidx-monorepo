@@ -38,6 +38,7 @@ import {
   releaseRealtimeConnectionSlot,
   renewRealtimeConnectionSlots,
 } from "fimidx-core/realtime/limits";
+import { RealtimeMembershipRegistry } from "fimidx-core/realtime/membership";
 import type { RealtimePolicyCache } from "fimidx-core/realtime/policyCache";
 import {
   decodeRoomEnvelope,
@@ -71,6 +72,8 @@ interface Membership {
   buffer: RealtimeRoomEnvelope[] | null;
   /** Rule pattern, for per-rule publish buckets. */
   pattern: string;
+  /** Set once the membership has left, so a late Redis join is undone. */
+  removed?: boolean;
 }
 
 interface Identity {
@@ -139,6 +142,9 @@ export class RealtimeNode {
   private readonly logger: RealtimeLogger;
   private readonly sample = createSampler(20);
   private readonly ctx: { redis: Redis; keys: RealtimeRedisKeys };
+  private readonly membership: RealtimeMembershipRegistry;
+  /** A membership write failed; reconcile on the next lease renewal. */
+  private membershipDirty = false;
 
   private app?: uWS.TemplatedApp;
   private adminApp?: uWS.TemplatedApp;
@@ -174,6 +180,12 @@ export class RealtimeNode {
     this.logger = deps.logger;
     this.metrics = deps.metrics ?? new RealtimeMetrics();
     this.ctx = { redis: deps.redis, keys: deps.keys };
+    this.membership = new RealtimeMembershipRegistry(
+      deps.redis,
+      deps.keys,
+      deps.config.nodeId,
+      deps.config.connectionLeaseMs
+    );
     this.metrics.gauge("realtime_connections", "Open connections", () =>
       this.connections.size
     );
@@ -209,6 +221,7 @@ export class RealtimeNode {
       this.onRedisMessage(channel, message)
     );
     await this.subscriber.subscribe(this.keys.controlChannel());
+    await this.membership.register();
     this.controlSubscribed = true;
     this.updateRedisHealth();
 
@@ -260,6 +273,10 @@ export class RealtimeNode {
     this.timers.push(
       setInterval(() => this.recheckAll("interval"), this.config.grantRecheckIntervalMs),
       setInterval(() => void this.renewSlots(), this.config.connectionLeaseMs / 3),
+      setInterval(
+        () => void this.maintainMembership(),
+        this.config.connectionLeaseMs / 3
+      ),
       setInterval(() => void this.pingRedis(), 5_000),
       setInterval(() => this.upgradesByIp.clear(), 10_000)
     );
@@ -297,6 +314,7 @@ export class RealtimeNode {
     }
 
     await this.renewSlots().catch(() => {});
+    await this.membership.release().catch(() => {});
   }
 
   async stop() {
@@ -374,6 +392,8 @@ export class RealtimeNode {
       this.logger.info("Redis recovered; revalidating", { nodeId: this.nodeId });
       this.policy.clear();
       this.recheckAll("redis-recovered");
+      this.membershipDirty = true;
+      void this.maintainMembership();
       for (const local of this.localRooms.values()) {
         for (const member of local.members) {
           this.send(member.conn, {
@@ -822,6 +842,12 @@ export class RealtimeNode {
     let wm: { epoch: string; seq: string };
     try {
       await this.addLocalMember(pid, frame.room, membership);
+      await this.membership.join({
+        projectId: pid,
+        room: frame.room,
+        connectionId: conn.id,
+      });
+      if (membership.removed) this.recordLeave(pid, membership, conn.id);
       // Subscribed: anything published from here on is buffered, so the
       // watermark read below can't miss messages.
       wm = await getRoomWatermark(this.ctx, pid, frame.room);
@@ -1196,12 +1222,62 @@ export class RealtimeNode {
   }
 
   private removeLocalMember(membership: Membership & { conn: Connection }) {
+    membership.removed = true;
     const local = this.localRooms.get(membership.key);
     if (!local) return;
+    this.recordLeave(local.projectId, membership, membership.conn.id);
     local.members.delete(membership);
     if (local.members.size === 0) {
       this.localRooms.delete(membership.key);
       this.subscriber.unsubscribe(local.channel).catch(() => {});
+    }
+  }
+
+  private recordLeave(projectId: string, membership: Membership, connectionId: string) {
+    this.membership
+      .leave({ projectId, room: membership.room, connectionId })
+      .catch(() => {
+        this.membershipDirty = true;
+      });
+  }
+
+  private currentMemberships() {
+    const records = [];
+    for (const local of this.localRooms.values()) {
+      for (const member of local.members) {
+        if (member.conn.state !== "authenticated") continue;
+        records.push({
+          projectId: local.projectId,
+          room: local.room,
+          connectionId: member.conn.id,
+        });
+      }
+    }
+
+    return records;
+  }
+
+  /** Renews this node's lease, repairs its records and clears dead nodes'. */
+  private async maintainMembership() {
+    if (this.stopped || this.draining) return;
+    try {
+      const kept = await this.membership.renew();
+      if (!kept || this.membershipDirty) {
+        this.membershipDirty = false;
+        const result = await this.membership.reconcile(this.currentMemberships());
+        this.metrics.inc("realtime_membership_repairs_total", {}, result.added + result.removed);
+      }
+
+      const cleaned = await this.membership.cleanupDeadNodes();
+      if (cleaned.nodes) {
+        this.metrics.inc("realtime_dead_nodes_cleaned_total", {}, cleaned.nodes);
+        this.logger.info("Cleaned up dead nodes", cleaned);
+      }
+    } catch (error) {
+      this.membershipDirty = true;
+      if (this.sample("membership")) {
+        this.logger.warn("Failed to maintain room membership", { error });
+      }
     }
   }
 

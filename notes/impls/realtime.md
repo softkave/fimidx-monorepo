@@ -74,6 +74,33 @@ Every write takes the per-project policy lock and publishes
 30 seconds even if they miss it). Key rotation: add the new key (up to 10 may
 be active), switch signers to it, disable the old one, then delete it.
 
+Server actions (all POST, helpers in
+`fimidx-core/src/serverHelpers/realtime/realtimeActions.ts`):
+
+| Route | Permission | Body |
+| --- | --- | --- |
+| `/api/realtime/publish` | `realtime:publish` | `{projectId, messages: [{room \| toUsers, event, data?, id?, excludeConnectionId?, ephemeral?}]}`, up to 100 |
+| `/api/realtime/rooms/fetch` | `realtime:read` | `{projectId, pattern?, cursor?, limit?}` (1–500, default 100) |
+| `/api/realtime/kick` | `realtime:kick` | `{projectId, room?, roomPattern?, sub?, connectionId?, jti?, code?, reason?}` |
+| `/api/realtime/revoke` | `realtime:kick` | `{projectId, jti? \| sub?, roomPattern?}` |
+
+- Publish returns one result per target room (`toUsers` expands to
+  `user:<sub>` rooms). Each room still needs a matching rule, which sets the
+  payload cap and history. Server events may use the reserved `server.` and
+  `fimidx.` prefixes. Message `id`s dedupe per caller (`token:<id>` or
+  `user:<id>`), so retries return the first `seq`, and a reused id with
+  different content is a `publish_conflict`.
+- Kick filters intersect and need at least one. With `room`/`roomPattern` the
+  connection only leaves those rooms (`left` with the code); otherwise it is
+  closed. Codes are app-defined 4500–4999 (default 4500). Kicks don't stop
+  reconnects; revoke as well for that.
+- Active rooms come from the membership registry in
+  `fimidx-core/src/realtime/membership.ts`: each node records its joins in
+  Redis under a node lease (`connectionLeaseMs`). When a node dies, a live
+  node removes its members once the lease lapses. A node that lost its lease
+  or saw Redis recover reconciles from its local state. Counts are therefore
+  exact for live nodes and stale for at most one lease after a crash.
+
 `ixtb-nextjs` unit tests now get a per-run Mongo DB and Redis prefix (like
 `fimidx-realtime`) and run files serially, because some integration tests
 delete org-wide data.

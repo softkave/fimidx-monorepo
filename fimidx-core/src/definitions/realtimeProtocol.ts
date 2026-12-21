@@ -25,6 +25,9 @@ const eventNameSchema = z
     message: "Event names are [A-Za-z0-9_.:-]",
   });
 
+/** Any valid event name, including server-reserved prefixes. */
+export const realtimeEventNameSchema = eventNameSchema;
+
 /** Request IDs correlate acks and errors; publish IDs also dedupe retries. */
 const requestIdSchema = z
   .string()

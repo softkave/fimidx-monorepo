@@ -1,4 +1,3 @@
-import { generateKeyPairSync } from "node:crypto";
 import type { IClientToken } from "fimidx-core/definitions/clientToken";
 import { kByTypes } from "fimidx-core/definitions/other";
 import { kFimidxPermissions } from "fimidx-core/definitions/permission";
@@ -11,11 +10,7 @@ import { getRedisConfig } from "fimidx-core/common/serviceConfig";
 import { decodeControlMessage } from "fimidx-core/realtime/control";
 import { RealtimePolicyCache } from "fimidx-core/realtime/policyCache";
 import { RealtimeRedisKeys } from "fimidx-core/realtime/redisKeys";
-import {
-  addClientToken,
-  addGroup,
-  addProject,
-} from "fimidx-core/serverHelpers/index";
+import { addClientToken } from "fimidx-core/serverHelpers/index";
 import { createStorageRealtimePolicyLoader } from "fimidx-core/serverHelpers/realtime/realtimePolicyLoader";
 import { createDefaultStorage } from "fimidx-core/storage/config";
 import { v7 as uuidv7 } from "uuid";
@@ -28,41 +23,13 @@ import { getRealtimeKeysEndpoint } from "../getRealtimeKeysEndpoint";
 import { getRealtimeRulesEndpoint } from "../getRealtimeRulesEndpoint";
 import { updateRealtimeKeyEndpoint } from "../updateRealtimeKeyEndpoint";
 import { updateRealtimeRuleEndpoint } from "../updateRealtimeRuleEndpoint";
-
-const by = `user_${uuidv7()}`;
-
-function publicKey() {
-  const { publicKey } = generateKeyPairSync("ed25519");
-  return publicKey.export({ format: "jwk" }).x as string;
-}
-
-function asSession(clientToken: IClientToken) {
-  return {
-    clientToken,
-    getBy: () => ({ by: clientToken.id, byType: kByTypes.clientToken }),
-  } as never;
-}
-
-function call<T>(
-  endpoint: (params: never) => Promise<T>,
-  clientToken: IClientToken,
-  body: unknown,
-) {
-  return endpoint({
-    req: { json: async () => body },
-    ctx: { params: Promise.resolve({}) },
-    session: asSession(clientToken),
-  } as never);
-}
-
-/** "ok", an HTTP status, or "invalid" for schema errors. */
-function outcome(promise: Promise<unknown>) {
-  return promise.then(
-    () => "ok",
-    (error: { statusCode?: number; name?: string }) =>
-      error.statusCode ?? (error.name === "ZodError" ? "invalid" : error),
-  );
-}
+import {
+  call,
+  outcome,
+  publicKey,
+  seedRealtimeTestOrg,
+  testBy as by,
+} from "./realtimeEndpointTestUtils";
 
 describe("realtime key and rule endpoints", () => {
   let orgId: string;
@@ -74,40 +41,10 @@ describe("realtime key and rule endpoints", () => {
   const invalidated: string[] = [];
 
   beforeAll(async () => {
-    const { group } = await addGroup({
-      args: { projectId: kId0, name: `org ${uuidv7()}`, description: "" },
-      by,
-      byType: kByTypes.user,
-      groupId: kId0,
-    });
-    orgId = group.id;
-    const projects = await Promise.all(
-      ["a", "b"].map((name) =>
-        addProject({
-          args: { orgId, name: `${name} ${uuidv7()}`, description: "" },
-          by,
-          byType: kByTypes.user,
-        }),
-      ),
-    );
-    [projectA, projectB] = projects.map(({ project }) => project.id);
-
-    const token = async (action: string) =>
-      (
-        await addClientToken({
-          args: {
-            projectId: projectA,
-            groupId: orgId,
-            name: `token ${uuidv7()}`,
-            description: "",
-            permissions: [{ action, target: projectA }],
-          },
-          by,
-          byType: kByTypes.user,
-        })
-      ).clientToken as IClientToken;
-    configurer = await token(kFimidxPermissions.realtime.configure);
-    reader = await token(kFimidxPermissions.realtime.read);
+    const org = await seedRealtimeTestOrg();
+    ({ orgId, projectA, projectB } = org);
+    configurer = await org.token([kFimidxPermissions.realtime.configure]);
+    reader = await org.token([kFimidxPermissions.realtime.read]);
 
     subscriber = createRedisClient({
       name: "realtime-settings-test",

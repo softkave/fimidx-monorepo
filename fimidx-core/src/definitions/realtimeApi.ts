@@ -2,13 +2,16 @@ import { z } from "zod";
 import {
   type IRealtimeKey,
   type IRealtimeRule,
+  kRealtimeCloseCodes,
   kRealtimeKeyStatus,
   kRealtimeLimits,
   realtimeOriginSchema,
   realtimePublicKeySchema,
+  realtimeRoomNameSchema,
   realtimeRoomPatternSchema,
   realtimeRuleSettingsSchema,
 } from "./realtime.js";
+import { realtimeEventNameSchema } from "./realtimeProtocol.js";
 import { kId0 } from "./system.js";
 
 /**
@@ -131,3 +134,118 @@ export interface IRealtimeRuleEndpointResponse {
 export interface IGetRealtimeRulesEndpointResponse {
   rules: IRealtimeRule[];
 }
+
+const subSchema = z.string().min(1).max(200);
+const connectionIdSchema = z.string().min(1).max(200);
+
+export const realtimeServerMessageSchema = z
+  .object({
+    room: realtimeRoomNameSchema.optional(),
+    /** Delivers to each user's `user:<sub>` room instead of `room`. */
+    toUsers: z.array(subSchema).min(1).max(100).optional(),
+    event: realtimeEventNameSchema,
+    data: z.unknown().optional(),
+    /** Stable ID for retries; identical retries return the first result. */
+    id: z.string().min(1).max(kRealtimeLimits.maxPublishIdLength).optional(),
+    /** Sends this connection a `cursor` instead, e.g. the user who made the change. */
+    excludeConnectionId: connectionIdSchema.optional(),
+    /** Not sequenced or stored. */
+    ephemeral: z.boolean().optional(),
+  })
+  .refine((message) => !message.room !== !message.toUsers, {
+    message: "Set exactly one of room or toUsers",
+  });
+
+export type RealtimeServerMessage = z.infer<typeof realtimeServerMessageSchema>;
+
+export const publishRealtimeEndpointSchema = z.object({
+  projectId: realtimeProjectIdSchema,
+  messages: z.array(realtimeServerMessageSchema).min(1).max(100),
+});
+
+export type RealtimeServerPublishResult =
+  | {
+      room: string;
+      status: "published" | "duplicate";
+      epoch: string;
+      seq: string;
+    }
+  | { room: string; status: "ephemeral" }
+  | {
+      room: string;
+      status: "error";
+      error: { code: string; message: string; retryable: boolean };
+    };
+
+export interface IPublishRealtimeEndpointResponse {
+  /** One per target room, in request order (`toUsers` expands). */
+  results: RealtimeServerPublishResult[];
+}
+
+export const getRealtimeRoomsEndpointSchema = z.object({
+  projectId: realtimeProjectIdSchema,
+  cursor: z.string().max(40).optional(),
+  limit: z.number().int().min(1).max(500).default(100),
+  pattern: realtimeRoomPatternSchema.optional(),
+});
+
+export interface IGetRealtimeRoomsEndpointResponse {
+  rooms: { room: string; connections: number }[];
+  /** Pass back to get the next page; null when done. */
+  cursor: string | null;
+}
+
+export const kickRealtimeEndpointSchema = z
+  .object({
+    projectId: realtimeProjectIdSchema,
+    room: realtimeRoomNameSchema.optional(),
+    roomPattern: realtimeRoomPatternSchema.optional(),
+    sub: subSchema.optional(),
+    connectionId: connectionIdSchema.optional(),
+    jti: z.string().min(1).max(200).optional(),
+    code: z
+      .number()
+      .int()
+      .min(kRealtimeCloseCodes.appDefinedMin)
+      .max(kRealtimeCloseCodes.appDefinedMax)
+      .default(kRealtimeCloseCodes.appDefinedMin),
+    reason: z.string().max(120).default("kicked"),
+  })
+  .refine(
+    (input) =>
+      Boolean(
+        input.room ||
+        input.roomPattern ||
+        input.sub ||
+        input.connectionId ||
+        input.jti,
+      ),
+    {
+      message:
+        "Filter by at least one of room, roomPattern, sub, connectionId or jti",
+    },
+  );
+
+export const revokeRealtimeEndpointSchema = z
+  .object({
+    projectId: realtimeProjectIdSchema,
+    jti: z.string().min(1).max(200).optional(),
+    sub: subSchema.optional(),
+    roomPattern: realtimeRoomPatternSchema.optional(),
+  })
+  .refine((input) => Boolean(input.jti || input.sub), {
+    message: "Provide a jti or a sub to revoke",
+  });
+
+export type PublishRealtimeEndpointArgs = z.input<
+  typeof publishRealtimeEndpointSchema
+>;
+export type GetRealtimeRoomsEndpointArgs = z.input<
+  typeof getRealtimeRoomsEndpointSchema
+>;
+export type KickRealtimeEndpointArgs = z.input<
+  typeof kickRealtimeEndpointSchema
+>;
+export type RevokeRealtimeEndpointArgs = z.input<
+  typeof revokeRealtimeEndpointSchema
+>;

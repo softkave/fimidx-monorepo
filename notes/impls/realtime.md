@@ -14,6 +14,7 @@ checkout. Each phase is a stacked branch created from the previous phase tip.
 | `feat/realtime-p0`  | `main` @ `c45f31ee372fae43401d49bdded321829039a523` |
 | `feat/realtime-p1a` | `feat/realtime-p0` @ `6dfae93`            |
 | `feat/realtime-p1b` | `feat/realtime-p1a` @ `bcec30e`           |
+| `feat/realtime-p2a` | `feat/realtime-p1b` @ `5a6d42f`           |
 
 ## Fixed along the way
 
@@ -30,6 +31,31 @@ checkout. Each phase is a stacked branch created from the previous phase tip.
   Not related to realtime work.
 - Tests that touch fimidara or `/tmp` need network and filesystem access
   outside the workspace; they fail inside a restricted sandbox.
+- `ixtb-nextjs` `src/app/api/mcp/__tests__/route.test.ts` (3 tests: the
+  authenticated POST, GET and DELETE transport cases) fail on the base commit
+  too.
+
+## Permissions
+
+Backends call the control plane with a fimidx client token; end users never
+see it. Realtime adds four actions, checked with
+`checkPermissionForClientTokenOrUser`:
+
+| Action | Allows |
+| --- | --- |
+| `realtime:publish` | server publishes |
+| `realtime:read` | active rooms, presence, history |
+| `realtime:kick` | kick and revoke |
+| `realtime:configure` | signing keys and room rules |
+
+Grants on the project or on its org (including `*`) both count, and they are
+OR'd: a `granted: false` atom on a project does not override an org-wide
+grant. That is how every fimidx permission works today, so give tokens
+project-scoped grants when they should not reach sibling projects.
+
+`ixtb-nextjs` unit tests now get a per-run Mongo DB and Redis prefix (like
+`fimidx-realtime`) and run files serially, because some integration tests
+delete org-wide data.
 
 ## Local ports (worktree)
 

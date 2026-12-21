@@ -22,7 +22,7 @@ export const kRealtimeRoom = string(
 );
 
 export const kRealtimeRoomPattern = string(
-  'Room pattern: `*` matches one segment, a trailing `**` the rest.',
+  'Room pattern of literal segments or `*` (exactly one segment), e.g. `doc:*`.',
 );
 
 const kAudit = {

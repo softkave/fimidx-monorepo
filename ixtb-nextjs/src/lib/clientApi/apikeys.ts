@@ -79,6 +79,15 @@ export const kApiCallbackKeys = {
   getCallbackExecutions: () => `/api/callbacks/executions/fetch`,
 };
 
+export const kApiRealtimeKeys = {
+  keys: () => `/api/realtime/keys`,
+  getKeys: () => `/api/realtime/keys/fetch`,
+  updateKey: () => `/api/realtime/keys/update`,
+  rules: () => `/api/realtime/rules`,
+  getRules: () => `/api/realtime/rules/fetch`,
+  updateRule: () => `/api/realtime/rules/update`,
+};
+
 export const kApiSourceMapKeys = {
   getConfig: (projectId: string) =>
     `/api/source-maps/config?projectId=${encodeURIComponent(projectId)}`,

@@ -203,7 +203,7 @@ export type AddRealtimeRuleArgs = {
    */
   projectId: string;
   /**
-   * Room pattern: `*` matches one segment, a trailing `**` the rest.
+   * Room pattern of literal segments or `*` (exactly one segment), e.g. `doc:*`.
    */
   pattern: string;
   /**
@@ -243,7 +243,7 @@ export type RealtimeRule = {
   projectId: string;
   groupId: string;
   /**
-   * Room pattern: `*` matches one segment, a trailing `**` the rest.
+   * Room pattern of literal segments or `*` (exactly one segment), e.g. `doc:*`.
    */
   pattern: string;
   /**
@@ -501,7 +501,7 @@ export type GetRealtimeRoomsArgs = {
    */
   projectId: string;
   /**
-   * Room pattern: `*` matches one segment, a trailing `**` the rest.
+   * Room pattern of literal segments or `*` (exactly one segment), e.g. `doc:*`.
    */
   pattern?: string;
   /**
@@ -587,7 +587,7 @@ export type KickRealtimeArgs = {
    */
   room?: string;
   /**
-   * Room pattern: `*` matches one segment, a trailing `**` the rest.
+   * Room pattern of literal segments or `*` (exactly one segment), e.g. `doc:*`.
    */
   roomPattern?: string;
   /**
@@ -703,7 +703,7 @@ export type RevokeRealtimeArgs = {
   jti?: string;
   sub?: string;
   /**
-   * Room pattern: `*` matches one segment, a trailing `**` the rest.
+   * Room pattern of literal segments or `*` (exactly one segment), e.g. `doc:*`.
    */
   roomPattern?: string;
 };
@@ -753,7 +753,7 @@ export type UpdateRealtimeKeyArgs = {
 };
 export type UpdateRealtimeRuleFields = {
   /**
-   * Room pattern: `*` matches one segment, a trailing `**` the rest.
+   * Room pattern of literal segments or `*` (exactly one segment), e.g. `doc:*`.
    */
   pattern?: string;
   /**

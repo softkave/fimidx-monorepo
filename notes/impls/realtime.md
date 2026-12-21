@@ -109,6 +109,13 @@ Server actions (all POST, helpers in
   or saw Redis recover reconciles from its local state. Counts are therefore
   exact for live nodes and stale for at most one lease after a crash.
 
+Dashboard: Project → Realtime (`/app/orgs/:orgId/projects/:projectId/realtime/keys`
+and `/rules`). Forms validate with the same zod endpoint schemas as the API
+(`components/realtime/realtimeFormValues.ts`) and map issues onto fields;
+server errors (duplicate key, overlapping rule, permissions) show as toasts.
+Checked in the browser against a throwaway DB: validation, add/disable/delete
+rotation, rule overlap 409 and a non-member's 404 ("Member not found").
+
 `ixtb-nextjs` unit tests now get a per-run Mongo DB and Redis prefix (like
 `fimidx-realtime`) and run files serially, because some integration tests
 delete org-wide data.

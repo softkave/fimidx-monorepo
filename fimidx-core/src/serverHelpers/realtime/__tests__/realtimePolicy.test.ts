@@ -65,23 +65,37 @@ describe("realtime policy", () => {
     expect(await cache.getActiveKey(a.projectId, seededA.key.kid)).toBeDefined();
 
     // Mutating B can't reach A's records, even with A's ids.
-    await updateRealtimeKey({
-      projectId: b.projectId,
-      keyId: seededA.key.id,
-      args: { status: "disabled" },
-      by: b.by,
-      byType: b.byType,
-      storage,
-      redis,
-    }).catch(() => {});
-    await deleteRealtimeRule({
-      projectId: b.projectId,
-      ruleId: rulesA[0].id,
-      by: b.by,
-      byType: b.byType,
-      storage,
-      redis,
-    });
+    await expect(
+      updateRealtimeKey({
+        projectId: b.projectId,
+        keyId: seededA.key.id,
+        args: { status: "disabled" },
+        by: b.by,
+        byType: b.byType,
+        storage,
+        redis,
+      })
+    ).rejects.toMatchObject({ statusCode: 404 });
+    await expect(
+      deleteRealtimeKey({
+        projectId: b.projectId,
+        keyId: seededA.key.id,
+        by: b.by,
+        byType: b.byType,
+        storage,
+        redis,
+      })
+    ).rejects.toMatchObject({ statusCode: 404 });
+    await expect(
+      deleteRealtimeRule({
+        projectId: b.projectId,
+        ruleId: rulesA[0].id,
+        by: b.by,
+        byType: b.byType,
+        storage,
+        redis,
+      })
+    ).rejects.toMatchObject({ statusCode: 404 });
     const keysAfter = await getRealtimeKeys({ projectId: a.projectId, storage });
     expect(keysAfter[0].status).toBe("active");
     expect(

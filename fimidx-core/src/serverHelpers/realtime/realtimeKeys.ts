@@ -9,42 +9,27 @@ import {
   kRealtimeKeyStatus,
   kRealtimeLimits,
   type RealtimeKeyStatus,
-  realtimeOriginSchema,
-  realtimePublicKeySchema,
 } from "../../definitions/realtime.js";
+import {
+  type AddRealtimeKeyArgs,
+  addRealtimeKeySchema,
+  type UpdateRealtimeKeyArgs,
+  updateRealtimeKeySchema,
+} from "../../definitions/realtimeApi.js";
 import { createDefaultStorage } from "../../storage/config.js";
 import type { IObjStorage } from "../../storage/types.js";
-import { z } from "zod";
 import {
   notifyRealtimePolicyChanged,
   type RealtimeRedisContext,
   withRealtimePolicyLock,
 } from "./realtimeRedis.js";
 
-export const addRealtimeKeySchema = z.object({
-  name: z.string().min(1).max(100),
-  publicKey: realtimePublicKeySchema,
-  /** Defaults to `fimidx:project:<projectId>`. */
-  issuer: z.string().min(1).max(200).optional(),
-  allowedOrigins: z
-    .array(realtimeOriginSchema)
-    .max(kRealtimeLimits.maxOriginsPerKey)
-    .default([]),
-  allowNoOrigin: z.boolean().default(false),
-});
-
-export const updateRealtimeKeySchema = z.object({
-  name: z.string().min(1).max(100).optional(),
-  status: z.enum([kRealtimeKeyStatus.active, kRealtimeKeyStatus.disabled]).optional(),
-  allowedOrigins: z
-    .array(realtimeOriginSchema)
-    .max(kRealtimeLimits.maxOriginsPerKey)
-    .optional(),
-  allowNoOrigin: z.boolean().optional(),
-});
-
-export type AddRealtimeKeyArgs = z.input<typeof addRealtimeKeySchema>;
-export type UpdateRealtimeKeyArgs = z.input<typeof updateRealtimeKeySchema>;
+export {
+  type AddRealtimeKeyArgs,
+  addRealtimeKeySchema,
+  type UpdateRealtimeKeyArgs,
+  updateRealtimeKeySchema,
+};
 
 export function defaultRealtimeIssuer(projectId: string) {
   return `fimidx:project:${projectId}`;
@@ -168,6 +153,47 @@ export async function updateRealtimeKey(params: {
   const { projectId, keyId, by, byType } = params;
   const storage = params.storage ?? createDefaultStorage();
   const args = updateRealtimeKeySchema.parse(params.args);
+
+  return withRealtimePolicyLock(
+    projectId,
+    async () => {
+      const existing = await findKeyObj(projectId, keyId, storage);
+      const update: Partial<IRealtimeKeyObjRecord> = {};
+      if (args.name !== undefined) update.name = args.name;
+      if (args.status !== undefined) {
+        update.status = args.status as RealtimeKeyStatus;
+      }
+      if (args.allowedOrigins !== undefined) {
+        update.allowedOrigins = args.allowedOrigins;
+      }
+      if (args.allowNoOrigin !== undefined) {
+        update.allowNoOrigin = args.allowNoOrigin;
+      }
+
+      const { updatedObjs } = await storage.update({
+        query: {
+          metaQuery: { id: { eq: keyId }, projectId: { eq: projectId } },
+        },
+        tag: kObjTags.realtimeKey,
+        update,
+        updateWay: "shallowMerge",
+        by,
+        byType,
+        count: 1,
+        shouldIndex: false,
+      });
+      await notifyRealtimePolicyChanged(projectId, params.redis);
+      return objToRealtimeKey(updatedObjs[0] ?? existing);
+    },
+    params.redis
+  );
+}
+
+async function findKeyObj(
+  projectId: string,
+  keyId: string,
+  storage: IObjStorage
+) {
   const existing = (await readKeyObjs(projectId, storage)).find(
     (obj) => obj.id === keyId
   );
@@ -175,28 +201,7 @@ export async function updateRealtimeKey(params: {
     existing,
     new OwnServerError("Realtime key not found", kOwnServerErrorCodes.NotFound)
   );
-
-  const update: Partial<IRealtimeKeyObjRecord> = {};
-  if (args.name !== undefined) update.name = args.name;
-  if (args.status !== undefined) update.status = args.status as RealtimeKeyStatus;
-  if (args.allowedOrigins !== undefined)
-    update.allowedOrigins = args.allowedOrigins;
-  if (args.allowNoOrigin !== undefined) update.allowNoOrigin = args.allowNoOrigin;
-
-  const { updatedObjs } = await storage.update({
-    query: {
-      metaQuery: { id: { eq: keyId }, projectId: { eq: projectId } },
-    },
-    tag: kObjTags.realtimeKey,
-    update,
-    updateWay: "shallowMerge",
-    by,
-    byType,
-    count: 1,
-    shouldIndex: false,
-  });
-  await notifyRealtimePolicyChanged(projectId, params.redis);
-  return objToRealtimeKey(updatedObjs[0] ?? existing);
+  return existing;
 }
 
 export async function deleteRealtimeKey(params: {
@@ -209,15 +214,22 @@ export async function deleteRealtimeKey(params: {
 }) {
   const { projectId, keyId, by, byType } = params;
   const storage = params.storage ?? createDefaultStorage();
-  await storage.bulkDelete({
-    query: {
-      metaQuery: { id: { eq: keyId }, projectId: { eq: projectId } },
+  await withRealtimePolicyLock(
+    projectId,
+    async () => {
+      await findKeyObj(projectId, keyId, storage);
+      await storage.bulkDelete({
+        query: {
+          metaQuery: { id: { eq: keyId }, projectId: { eq: projectId } },
+        },
+        tag: kObjTags.realtimeKey,
+        deletedBy: by,
+        deletedByType: byType,
+        deleteMany: false,
+        hardDelete: true,
+      });
+      await notifyRealtimePolicyChanged(projectId, params.redis);
     },
-    tag: kObjTags.realtimeKey,
-    deletedBy: by,
-    deletedByType: byType,
-    deleteMany: false,
-    hardDelete: true,
-  });
-  await notifyRealtimePolicyChanged(projectId, params.redis);
+    params.redis
+  );
 }

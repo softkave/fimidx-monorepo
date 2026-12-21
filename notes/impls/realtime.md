@@ -53,6 +53,27 @@ OR'd: a `granted: false` atom on a project does not override an org-wide
 grant. That is how every fimidx permission works today, so give tokens
 project-scoped grants when they should not reach sibling projects.
 
+## Control plane API (`ixtb-nextjs`)
+
+Request schemas and response types live in
+`fimidx-core/src/definitions/realtimeApi.ts`. Every request names a concrete
+`projectId`; the reserved org ID is rejected, so org-wide tokens must say
+which project they act on. Unknown or other-project IDs return 404.
+
+| Route | Method | Permission |
+| --- | --- | --- |
+| `/api/realtime/keys` | POST add, DELETE remove | `realtime:configure` |
+| `/api/realtime/keys/fetch` | POST | `realtime:configure` |
+| `/api/realtime/keys/update` | POST (`{projectId, keyId, update}`) | `realtime:configure` |
+| `/api/realtime/rules` | POST add, DELETE remove | `realtime:configure` |
+| `/api/realtime/rules/fetch` | POST | `realtime:configure` |
+| `/api/realtime/rules/update` | POST (`{projectId, ruleId, update}`) | `realtime:configure` |
+
+Every write takes the per-project policy lock and publishes
+`policy.invalidate`, so nodes drop cached keys and rules at once (and within
+30 seconds even if they miss it). Key rotation: add the new key (up to 10 may
+be active), switch signers to it, disable the old one, then delete it.
+
 `ixtb-nextjs` unit tests now get a per-run Mongo DB and Redis prefix (like
 `fimidx-realtime`) and run files serially, because some integration tests
 delete org-wide data.

@@ -1,5 +1,4 @@
 import assert from "assert";
-import { z } from "zod";
 import { kOwnServerErrorCodes, OwnServerError } from "../../common/error.js";
 import type { IObj } from "../../definitions/obj.js";
 import { kObjTags } from "../../definitions/obj.js";
@@ -10,6 +9,12 @@ import {
   realtimeRoomPatternSchema,
   realtimeRuleSettingsSchema,
 } from "../../definitions/realtime.js";
+import {
+  type AddRealtimeRuleArgs,
+  addRealtimeRuleSchema,
+  type UpdateRealtimeRuleArgs,
+  updateRealtimeRuleSchema,
+} from "../../definitions/realtimeApi.js";
 import { findConflictingRulePattern } from "../../realtime/rooms.js";
 import { createDefaultStorage } from "../../storage/config.js";
 import type { IObjStorage } from "../../storage/types.js";
@@ -19,16 +24,12 @@ import {
   withRealtimePolicyLock,
 } from "./realtimeRedis.js";
 
-export const addRealtimeRuleSchema = realtimeRuleSettingsSchema.extend({
-  pattern: realtimeRoomPatternSchema,
-});
-
-export const updateRealtimeRuleSchema = realtimeRuleSettingsSchema
-  .partial()
-  .extend({ pattern: realtimeRoomPatternSchema.optional() });
-
-export type AddRealtimeRuleArgs = z.input<typeof addRealtimeRuleSchema>;
-export type UpdateRealtimeRuleArgs = z.input<typeof updateRealtimeRuleSchema>;
+export {
+  type AddRealtimeRuleArgs,
+  addRealtimeRuleSchema,
+  type UpdateRealtimeRuleArgs,
+  updateRealtimeRuleSchema,
+};
 
 export function objToRealtimeRule(obj: IObj): IRealtimeRule {
   const record = obj.objRecord as IRealtimeRuleObjRecord;
@@ -198,17 +199,33 @@ export async function deleteRealtimeRule(params: {
 }) {
   const { projectId, ruleId, by, byType } = params;
   const storage = params.storage ?? createDefaultStorage();
-  await storage.bulkDelete({
-    query: {
-      metaQuery: { id: { eq: ruleId }, projectId: { eq: projectId } },
+  await withRealtimePolicyLock(
+    projectId,
+    async () => {
+      const exists = (await readRuleObjs(projectId, storage)).some(
+        (obj) => obj.id === ruleId
+      );
+      assert.ok(
+        exists,
+        new OwnServerError(
+          "Realtime rule not found",
+          kOwnServerErrorCodes.NotFound
+        )
+      );
+      await storage.bulkDelete({
+        query: {
+          metaQuery: { id: { eq: ruleId }, projectId: { eq: projectId } },
+        },
+        tag: kObjTags.realtimeRule,
+        deletedBy: by,
+        deletedByType: byType,
+        deleteMany: false,
+        hardDelete: true,
+      });
+      await notifyRealtimePolicyChanged(projectId, params.redis);
     },
-    tag: kObjTags.realtimeRule,
-    deletedBy: by,
-    deletedByType: byType,
-    deleteMany: false,
-    hardDelete: true,
-  });
-  await notifyRealtimePolicyChanged(projectId, params.redis);
+    params.redis
+  );
 }
 
 function stripUndefined<T extends object>(value: T): Partial<T> {

@@ -18,6 +18,9 @@ export const kObjTags = {
   monitorRun: "monitorRun",
   objField: "objField",
   user: "user",
+  realtimeKey: "realtimeKey",
+  realtimeRule: "realtimeRule",
+  realtimeUsage: "realtimeUsage",
 } as const;
 
 export type ObjTag = (typeof kObjTags)[keyof typeof kObjTags];
@@ -38,6 +41,9 @@ export const kObjTagShortForms: Record<ObjTag, string> = {
   [kObjTags.monitorRun]: "mrun",
   [kObjTags.objField]: "objf",
   [kObjTags.user]: "user",
+  [kObjTags.realtimeKey]: "rkey",
+  [kObjTags.realtimeRule]: "rrul",
+  [kObjTags.realtimeUsage]: "ruse",
 } as const;
 
 /** Separator between tag short form and the rest of the id (e.g. "proj_01933..."). */

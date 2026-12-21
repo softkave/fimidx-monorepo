@@ -12,6 +12,16 @@ checkout. Each phase is a stacked branch created from the previous phase tip.
 | Branch              | Base                                      |
 | ------------------- | ----------------------------------------- |
 | `feat/realtime-p0`  | `main` @ `c45f31ee372fae43401d49bdded321829039a523` |
+| `feat/realtime-p1a` | `feat/realtime-p0` @ `6dfae93`            |
+
+## Known pre-existing test failures
+
+- `fimidx-core` `runSymbolication.test.ts` (2 tests) seeds a local cache entry
+  for a `/tmp` folder that never exists while the upload is not marked
+  ingested, so `ensureLocalSourceMap` tries to ingest it and fails with ENOENT.
+  Not related to realtime work.
+- Tests that touch fimidara or `/tmp` need network and filesystem access
+  outside the workspace; they fail inside a restricted sandbox.
 
 ## Local ports (worktree)
 

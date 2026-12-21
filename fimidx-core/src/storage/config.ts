@@ -1,4 +1,4 @@
-import { getCoreConfig } from "../common/getCoreConfig.js";
+import { getStorageConfig } from "../common/serviceConfig.js";
 import { getObjModel } from "../db/fimidx.mongo.js";
 import { StorageFactory } from "./StorageFactory.js";
 import type { IObjStorage } from "./types.js";
@@ -26,7 +26,7 @@ export function createStorage(options: StorageOptions): IObjStorage {
 }
 
 export function getDefaultStorageType(): "mongo" | "postgres" {
-  const { storage } = getCoreConfig();
+  const storage = getStorageConfig();
   if (!storage?.type) {
     return "mongo";
   }
@@ -40,7 +40,7 @@ export function getDefaultStorageType(): "mongo" | "postgres" {
 
 // Default storage configuration from environment variables
 export function createDefaultStorage(): IObjStorage {
-  const { storage } = getCoreConfig();
+  const storage = getStorageConfig();
 
   return createStorage({
     type: storage?.type || "postgres",

@@ -34,7 +34,8 @@ export const envVars = {
   NEXT_PUBLIC_FIMIDX_LOGGER_CLIENT_TOKEN:
     "NEXT_PUBLIC_FIMIDX_LOGGER_CLIENT_TOKEN",
   NEXT_PUBLIC_FIMIDX_LOGGER_SERVER_URL: "NEXT_PUBLIC_FIMIDX_LOGGER_SERVER_URL",
-  WS_HOST: "WS_HOST",
+  REDIS_URL: "REDIS_URL",
+  REDIS_KEY_PREFIX: "REDIS_KEY_PREFIX",
   BETTER_AUTH_URL: "BETTER_AUTH_URL",
   BETTER_AUTH_SECRET: "BETTER_AUTH_SECRET",
   NEXT_PUBLIC_BETTER_AUTH_URL: "NEXT_PUBLIC_BETTER_AUTH_URL",
@@ -180,12 +181,14 @@ export const coreConfigSchema = z
         })
         .optional(),
     }),
-    ws: z.object({
-      host: z
-        .string()
-        .url({ message: `${envVars.WS_HOST} is not a valid URL` })
-        .optional(),
-    }),
+    redis: z
+      .object({
+        url: z.string().regex(/^rediss?:\/\//, {
+          message: `${envVars.REDIS_URL} must be a redis:// or rediss:// URL`,
+        }),
+        keyPrefix: z.string().default("fimidx:"),
+      })
+      .optional(),
     betterAuth: z.object({
       url: z.string({ message: `${envVars.BETTER_AUTH_URL} is not set` }).url({
         message: `${envVars.BETTER_AUTH_URL} is not a valid URL`,

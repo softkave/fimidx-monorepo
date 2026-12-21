@@ -428,9 +428,6 @@ importers:
       winston:
         specifier: ^3.17.0
         version: 3.19.0
-      ws:
-        specifier: ^8.18.0
-        version: 8.23.1
       zod:
         specifier: ^3.24.2
         version: 3.25.76
@@ -450,9 +447,6 @@ importers:
       '@types/node':
         specifier: ^22.7.5
         version: 22.20.7
-      '@types/ws':
-        specifier: ^8.5.14
-        version: 8.18.2
       gts:
         specifier: ^6.0.2
         version: 6.0.2(supports-color@7.2.0)(typescript@5.9.3)

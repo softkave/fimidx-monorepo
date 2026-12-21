@@ -1,0 +1,40 @@
+# fimidx realtime (`fimidx-realtime`)
+
+Implementation notes for the realtime socket server. The plan of record lives
+outside the repo; this file records decisions, base commits and how to run
+things locally.
+
+## Branches and base commits
+
+Work happens in the `fimidx-realtime-worktree` git worktree, next to the main
+checkout. Each phase is a stacked branch created from the previous phase tip.
+
+| Branch              | Base                                      |
+| ------------------- | ----------------------------------------- |
+| `feat/realtime-p0`  | `main` @ `c45f31ee372fae43401d49bdded321829039a523` |
+
+## Local ports (worktree)
+
+The worktree uses its own ports so it can run beside the main checkout.
+
+| Service                    | Main checkout | Worktree |
+| -------------------------- | ------------- | -------- |
+| ixtb-nextjs (`next dev`)   | 3000          | 3041     |
+| fimidx-node-server         | 4040          | 4041     |
+| fimidx-realtime (sockets)  | -             | 4141     |
+| fimidx-realtime (admin)    | -             | 4142     |
+
+## Local dependencies
+
+- Mongo: the existing forerunner replica set from `MONGO_URI` in each
+  package's ignored env files. Worktree databases use a `-rtwt` suffix and test
+  runs add a per-run suffix (see "Test isolation").
+- Redis: the shared local server at `redis://127.0.0.1:6379` (`REDIS_URL`).
+  Never flush it. All realtime keys and channels are prefixed with
+  `REDIS_KEY_PREFIX` (`<env>:<runId>:` in tests).
+
+Check both before running tests:
+
+```bash
+cd fimidx-core && pnpm check:deps
+```

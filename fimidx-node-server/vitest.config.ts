@@ -1,10 +1,15 @@
+import {prepareTestRunEnv} from 'fimidx-core/vitest/testRun';
 import {defineConfig} from 'vitest/config';
+
+// Each run owns a fresh Mongo DB and Redis key prefix.
+const runEnv = prepareTestRunEnv({isolateMongoDb: true});
 
 export default defineConfig({
   test: {
     // Integration tests share one MongoDB — run files sequentially to avoid races.
     fileParallelism: false,
     globalSetup: './vitest.setup.ts',
+    env: runEnv,
     exclude: [
       '**/node_modules/**',
       '**/dist/**',

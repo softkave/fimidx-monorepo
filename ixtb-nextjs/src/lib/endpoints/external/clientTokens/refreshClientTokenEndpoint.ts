@@ -18,6 +18,7 @@ export const refreshClientTokenEndpoint: NextClientTokenAuthenticatedEndpointFn<
     id: clientToken.id,
     refreshToken: input.refreshToken,
     jwtContent,
+    clientToken,
   });
 
   const response: RefreshClientTokenJWTEndpointResponse = {

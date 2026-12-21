@@ -209,6 +209,11 @@ the oplog), then rerun `pnpm check:deps`.
   every third of `REALTIME_CONNECTION_LEASE_MS` (90s), so a dead node's slots
   free themselves within one lease.
 
+Containers aren't built yet. When they are: the pinned uWebSockets.js Linux
+binaries need glibc >= 2.38, so use a Debian trixie base (e.g.
+`node:24-trixie-slim`), not bookworm (glibc 2.36), and build from the repo
+root because the node depends on workspace packages.
+
 ### Usage
 
 Daily per-project totals (UTC days), for quotas and future billing:

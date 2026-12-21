@@ -48,3 +48,21 @@ Check both before running tests:
 ```bash
 cd fimidx-core && pnpm check:deps
 ```
+
+## Wire protocol (`fimidx.realtime.v1`)
+
+- Schemas: `fimidx-core/src/definitions/realtimeProtocol.ts`.
+- Codecs and limits: `fimidx-core/src/realtime/codec.ts`.
+- Frozen examples: `fimidx-core/src/realtime/protocolExamples.ts`, pinned by
+  the snapshot in `src/realtime/__tests__/__snapshots__/codec.test.ts.snap`.
+  A snapshot change is a protocol change: bump the subprotocol instead of
+  editing v1 frames.
+- Text frames are capped at 16 KiB before auth and 1 MiB after, with JSON
+  nesting depth at most 32. Per-room `maxPayloadBytes` applies to the
+  serialized `data` after decoding.
+- Binary frames: `opcode (1 byte) | LEB128 roomIndex | payload`. Opcodes:
+  1 Yjs, 2 awareness, 3 app. Room indexes are per connection; never broadcast
+  a frame containing one connection's index to a shared topic.
+- Client events may not start with `server.` or `fimidx.`; those names are
+  reserved for backend publishes.
+- Sequences and epochs are strings. Ephemeral messages have no `seq`.

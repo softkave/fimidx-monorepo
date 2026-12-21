@@ -549,3 +549,59 @@ export const deleteRealtimeSubjectEventsSchema = endpoint({
     },
   }),
 });
+
+const usageDay = object({
+  name: 'RealtimeUsageDay',
+  description: 'Totals for one UTC day.',
+  fields: {
+    day: field({required: true, data: string('UTC date, `YYYY-MM-DD`.')}),
+    connectionMs: field({required: true, data: number()}),
+    connectionMinutes: field({required: true, data: number()}),
+    connections: field({
+      required: true,
+      data: number('Authenticated connections opened.'),
+    }),
+    peakConnections: field({
+      required: true,
+      data: number('Most connections open at once.'),
+    }),
+    messagesIn: field({required: true, data: number('Frames from clients.')}),
+    bytesIn: field({required: true, data: number()}),
+    messagesOut: field({required: true, data: number('Frames to clients.')}),
+    bytesOut: field({required: true, data: number()}),
+    publishes: field({
+      required: true,
+      data: number('Accepted publishes from clients and your server.'),
+    }),
+  },
+});
+
+export const getRealtimeUsageSchema = endpoint({
+  name: 'getUsage',
+  description:
+    'Daily usage totals (UTC days), oldest first; days without usage are left out. Defaults to the last 30 days. Requires `realtime:read`.',
+  path: '/realtime/usage/fetch',
+  requestBody: object({
+    name: 'GetRealtimeUsageArgs',
+    fields: {
+      projectId: projectIdField,
+      fromDay: field({
+        required: false,
+        data: string('Inclusive UTC date, `YYYY-MM-DD`.'),
+      }),
+      toDay: field({
+        required: false,
+        data: string('Inclusive UTC date, `YYYY-MM-DD`.'),
+      }),
+    },
+  }),
+  responseBody: object({
+    name: 'GetRealtimeUsageResult',
+    fields: {
+      days: field({
+        required: true,
+        data: mfdocConstruct.constructArray({type: usageDay}),
+      }),
+    },
+  }),
+});

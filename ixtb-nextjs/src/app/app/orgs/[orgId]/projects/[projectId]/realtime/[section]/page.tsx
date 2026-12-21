@@ -14,7 +14,7 @@ export const metadata: Metadata = {
   description: kAppConstants.description,
 };
 
-const kSections: readonly string[] = ["keys", "rules"];
+const kSections: readonly string[] = ["keys", "rules", "rooms", "usage"];
 
 type RealtimeRoutePageProps = {
   params: Promise<{

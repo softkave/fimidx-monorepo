@@ -36,6 +36,8 @@ import {
   type GetRealtimeRoomsResult,
   type GetRealtimeRulesArgs,
   type GetRealtimeRulesResult,
+  type GetRealtimeUsageArgs,
+  type GetRealtimeUsageResult,
   type KickRealtimeArgs,
   type PublishRealtimeArgs,
   type PublishRealtimeResult,
@@ -247,6 +249,19 @@ export class RealtimeEndpoints extends AbstractSdkEndpoints {
       {
         data: props,
         path: '/realtime/rules/fetch',
+        method: 'POST',
+      },
+      opts,
+    );
+  };
+  getUsage = async (
+    props: GetRealtimeUsageArgs,
+    opts?: MfdocEndpointOpts,
+  ): Promise<GetRealtimeUsageResult> => {
+    return this.executeJson(
+      {
+        data: props,
+        path: '/realtime/usage/fetch',
         method: 'POST',
       },
       opts,

@@ -251,8 +251,30 @@ publishes, not duplicates or errors).
 - Every `REALTIME_USAGE_SYNC_MS` (60s) one node (Redis lock) copies today's
   and yesterday's totals to Mongo `realtimeUsage` objs, one per project-day;
   stopping nodes sync too. Redis totals are the source and expire after 8
-  days, so copying again is safe. Read with `getRealtimeUsage`; the usage page
-  is phase 3.
+  days, so copying again is safe. Read with `getRealtimeUsage`.
+- `POST /api/realtime/usage/fetch` (`realtime:read`, `{projectId, fromDay?,
+  toDay?}`, default last 30 UTC days) feeds the Usage page and the SDK's
+  `getUsage`. It reads days Redis still holds straight from Redis, so today
+  is live instead of one sync old, and older days from the store; an index
+  entry whose totals have expired never blanks a stored day. Days with no
+  usage are omitted. Totals are per project; the endpoint takes the project
+  from the request and authorizes `realtime:read` on it.
+
+### Dashboard
+
+`/app/orgs/:org/projects/:project/realtime/{keys,rules,rooms,usage}`.
+
+- Rooms: active rooms (filter by pattern, page with cursors), refreshed every
+  5s. Selecting a room opens an inspector with presence (members, tab counts,
+  state) and history (newest first, "Load older" pages back; "events are
+  missing" when `gap`). Rooms whose rule lacks presence or history show the
+  server's message. Below the list, "Erase a user's history" calls the
+  subject-deletion endpoint behind a confirmation (needs `realtime:configure`).
+- Usage: 7, 30 or 90 days, totals plus a per-day table, refreshed every 30s.
+- All reads go through the same REST endpoints as the SDK and MCP, so
+  permissions and project isolation are enforced server-side; the page only
+  carries the project ID of its URL. Pure formatting and merging lives in
+  `components/realtime/realtimeInspector.ts` (unit tested).
 
 ### Presence
 

@@ -264,6 +264,41 @@ export const deleteRealtimeSubjectEventsEndpointSchema = z.object({
   sub: subSchema,
 });
 
+const usageDaySchema = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/, "Use a UTC date as YYYY-MM-DD");
+
+export const getRealtimeUsageEndpointSchema = z
+  .object({
+    projectId: realtimeProjectIdSchema,
+    /** Inclusive UTC days. Both default to the last 30 days. */
+    fromDay: usageDaySchema.optional(),
+    toDay: usageDaySchema.optional(),
+  })
+  .refine(
+    (input) => !input.fromDay || !input.toDay || input.fromDay <= input.toDay,
+    { message: "fromDay must not be after toDay" },
+  );
+
+export interface IRealtimeUsageDayResponse {
+  /** UTC `YYYY-MM-DD`. */
+  day: string;
+  connectionMs: number;
+  connectionMinutes: number;
+  connections: number;
+  peakConnections: number;
+  messagesIn: number;
+  bytesIn: number;
+  messagesOut: number;
+  bytesOut: number;
+  publishes: number;
+}
+
+export interface IGetRealtimeUsageEndpointResponse {
+  /** Oldest first; days without usage are omitted. */
+  days: IRealtimeUsageDayResponse[];
+}
+
 export interface IGetRealtimePresenceEndpointResponse {
   /** One entry per user, with all of that user's connection IDs. */
   members: z.infer<typeof realtimePresenceMemberSchema>[];
@@ -307,4 +342,7 @@ export type GetRealtimeHistoryEndpointArgs = z.input<
 >;
 export type DeleteRealtimeSubjectEventsEndpointArgs = z.input<
   typeof deleteRealtimeSubjectEventsEndpointSchema
+>;
+export type GetRealtimeUsageEndpointArgs = z.input<
+  typeof getRealtimeUsageEndpointSchema
 >;

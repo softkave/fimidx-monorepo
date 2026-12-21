@@ -659,6 +659,59 @@ export type GetRealtimeRulesResult = {
    */
   rules: Array<RealtimeRule>;
 };
+export type GetRealtimeUsageArgs = {
+  /**
+   * The project ID
+   */
+  projectId: string;
+  /**
+   * Inclusive UTC date, `YYYY-MM-DD`.
+   */
+  fromDay?: string;
+  /**
+   * Inclusive UTC date, `YYYY-MM-DD`.
+   */
+  toDay?: string;
+};
+/**
+ * Totals for one UTC day.
+ */
+export type RealtimeUsageDay = {
+  /**
+   * UTC date, `YYYY-MM-DD`.
+   */
+  day: string;
+  connectionMs: number;
+  connectionMinutes: number;
+  /**
+   * Authenticated connections opened.
+   */
+  connections: number;
+  /**
+   * Most connections open at once.
+   */
+  peakConnections: number;
+  /**
+   * Frames from clients.
+   */
+  messagesIn: number;
+  bytesIn: number;
+  /**
+   * Frames to clients.
+   */
+  messagesOut: number;
+  bytesOut: number;
+  /**
+   * Accepted publishes from clients and your server.
+   */
+  publishes: number;
+};
+export type GetRealtimeUsageResult = {
+  /**
+   * [Array] Totals for one UTC day.
+   */
+  days: Array<RealtimeUsageDay>;
+};
 /**
  * Arguments for getting a source map upload token.
  */

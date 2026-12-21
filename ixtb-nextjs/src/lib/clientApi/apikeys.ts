@@ -86,6 +86,11 @@ export const kApiRealtimeKeys = {
   rules: () => `/api/realtime/rules`,
   getRules: () => `/api/realtime/rules/fetch`,
   updateRule: () => `/api/realtime/rules/update`,
+  getRooms: () => `/api/realtime/rooms/fetch`,
+  getPresence: () => `/api/realtime/rooms/presence`,
+  getHistory: () => `/api/realtime/rooms/history`,
+  deleteSubjectEvents: () => `/api/realtime/subjects/delete-events`,
+  getUsage: () => `/api/realtime/usage/fetch`,
 };
 
 export const kApiSourceMapKeys = {

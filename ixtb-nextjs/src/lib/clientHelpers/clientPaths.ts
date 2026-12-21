@@ -103,6 +103,10 @@ export const kClientPaths = {
             `/app/orgs/${orgId}/projects/${projectId}/realtime/keys`,
           rules: (orgId: string, projectId: string) =>
             `/app/orgs/${orgId}/projects/${projectId}/realtime/rules`,
+          rooms: (orgId: string, projectId: string) =>
+            `/app/orgs/${orgId}/projects/${projectId}/realtime/rooms`,
+          usage: (orgId: string, projectId: string) =>
+            `/app/orgs/${orgId}/projects/${projectId}/realtime/usage`,
         },
       },
     },

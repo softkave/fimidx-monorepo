@@ -5,6 +5,8 @@ import type {
   GetRealtimeHistoryEndpointArgs,
   GetRealtimePresenceEndpointArgs,
   GetRealtimeRoomsEndpointArgs,
+  GetRealtimeUsageEndpointArgs,
+  IGetRealtimeUsageEndpointResponse,
   IDeleteRealtimeSubjectEventsEndpointResponse,
   IGetRealtimeHistoryEndpointResponse,
   IGetRealtimePresenceEndpointResponse,
@@ -17,6 +19,7 @@ import {
   getRealtimeHistoryEndpointSchema,
   getRealtimePresenceEndpointSchema,
   getRealtimeRoomsEndpointSchema,
+  getRealtimeUsageEndpointSchema,
   kickRealtimeEndpointSchema,
   revokeRealtimeEndpointSchema,
 } from "fimidx-core/definitions/realtimeApi";
@@ -36,6 +39,7 @@ import {
   summarizeRealtimePublish,
   summarizeRealtimePublishResults,
 } from "fimidx-core/serverHelpers/realtime/realtimeAudit";
+import { getRealtimeUsageForDashboard } from "fimidx-core/serverHelpers/realtime/realtimeUsage";
 import { revokeRealtimeAccess } from "fimidx-core/serverHelpers/realtime/revokeRealtimeAccess";
 import type { z } from "zod";
 import { authorizeRealtimeProject } from "./authorizeRealtimeProject";
@@ -81,6 +85,19 @@ export async function listRealtimeRooms(params: {
     session: params.caller,
   });
   return getRealtimeActiveRooms(input);
+}
+
+export async function getRealtimeUsageDays(params: {
+  caller: RealtimeCaller;
+  input: GetRealtimeUsageEndpointArgs;
+}): Promise<IGetRealtimeUsageEndpointResponse> {
+  const input = getRealtimeUsageEndpointSchema.parse(params.input);
+  await authorizeRealtimeProject({
+    projectId: input.projectId,
+    action: kFimidxPermissions.realtime.read,
+    session: params.caller,
+  });
+  return { days: await getRealtimeUsageForDashboard(input) };
 }
 
 export async function getRealtimePresence(params: {

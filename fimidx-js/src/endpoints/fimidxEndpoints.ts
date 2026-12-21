@@ -24,8 +24,14 @@ import {
   type RealtimeRuleResult,
   type DeleteRealtimeKeyArgs,
   type DeleteRealtimeRuleArgs,
+  type DeleteRealtimeSubjectEventsArgs,
+  type DeleteRealtimeSubjectEventsResult,
+  type GetRealtimeHistoryArgs,
+  type GetRealtimeHistoryResult,
   type GetRealtimeKeysArgs,
   type GetRealtimeKeysResult,
+  type GetRealtimePresenceArgs,
+  type GetRealtimePresenceResult,
   type GetRealtimeRoomsArgs,
   type GetRealtimeRoomsResult,
   type GetRealtimeRulesArgs,
@@ -168,6 +174,32 @@ export class RealtimeEndpoints extends AbstractSdkEndpoints {
       opts,
     );
   };
+  deleteSubjectEvents = async (
+    props: DeleteRealtimeSubjectEventsArgs,
+    opts?: MfdocEndpointOpts,
+  ): Promise<DeleteRealtimeSubjectEventsResult> => {
+    return this.executeJson(
+      {
+        data: props,
+        path: '/realtime/subjects/delete-events',
+        method: 'POST',
+      },
+      opts,
+    );
+  };
+  getHistory = async (
+    props: GetRealtimeHistoryArgs,
+    opts?: MfdocEndpointOpts,
+  ): Promise<GetRealtimeHistoryResult> => {
+    return this.executeJson(
+      {
+        data: props,
+        path: '/realtime/rooms/history',
+        method: 'POST',
+      },
+      opts,
+    );
+  };
   getRealtimeKeys = async (
     props: GetRealtimeKeysArgs,
     opts?: MfdocEndpointOpts,
@@ -176,6 +208,19 @@ export class RealtimeEndpoints extends AbstractSdkEndpoints {
       {
         data: props,
         path: '/realtime/keys/fetch',
+        method: 'POST',
+      },
+      opts,
+    );
+  };
+  getPresence = async (
+    props: GetRealtimePresenceArgs,
+    opts?: MfdocEndpointOpts,
+  ): Promise<GetRealtimePresenceResult> => {
+    return this.executeJson(
+      {
+        data: props,
+        path: '/realtime/rooms/presence',
         method: 'POST',
       },
       opts,

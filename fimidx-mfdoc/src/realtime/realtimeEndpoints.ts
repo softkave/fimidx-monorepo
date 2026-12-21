@@ -404,3 +404,148 @@ export const revokeRealtimeSchema = endpoint({
     },
   }),
 });
+
+const tokenInfo = object({
+  name: 'RealtimeMemberInfo',
+  description: 'Display info the token carried.',
+  fields: {
+    name: field({required: false, data: string()}),
+    color: field({required: false, data: string()}),
+    avatar: field({required: false, data: string()}),
+  },
+});
+
+const presenceMember = object({
+  name: 'RealtimePresenceMember',
+  fields: {
+    sub: field({required: true, data: string('Token subject.')}),
+    connectionIds: field({
+      required: true,
+      data: stringArray("All of this user's connections in the room."),
+    }),
+    info: field({required: false, data: tokenInfo}),
+    state: field({
+      required: false,
+      data: mfdocConstruct.constructBase({}),
+    }),
+  },
+});
+
+export const getRealtimePresenceSchema = endpoint({
+  name: 'getPresence',
+  description:
+    'List the current members of a room, one per user. The room needs a matching rule with `presence` enabled and not `broadcastOnly`. Requires `realtime:read`.',
+  path: '/realtime/rooms/presence',
+  requestBody: object({
+    name: 'GetRealtimePresenceArgs',
+    fields: {
+      projectId: projectIdField,
+      room: field({required: true, data: kRealtimeRoom}),
+    },
+  }),
+  responseBody: object({
+    name: 'GetRealtimePresenceResult',
+    fields: {
+      members: field({
+        required: true,
+        data: mfdocConstruct.constructArray({type: presenceMember}),
+      }),
+    },
+  }),
+});
+
+const historySender = object({
+  name: 'RealtimeHistorySender',
+  description: 'A user connection, or `server: true` for backend publishes.',
+  fields: {
+    sub: field({required: false, data: string()}),
+    connectionId: field({required: false, data: string()}),
+    info: field({required: false, data: tokenInfo}),
+    server: field({required: false, data: boolean()}),
+  },
+});
+
+const historyItem = object({
+  name: 'RealtimeHistoryItem',
+  fields: {
+    seq: field({required: true, data: string('Room sequence number.')}),
+    event: field({required: true, data: string()}),
+    data: field({required: false, data: mfdocConstruct.constructBase({})}),
+    from: field({required: true, data: historySender}),
+    at: field({required: true, data: number('Unix time in milliseconds.')}),
+  },
+});
+
+export const getRealtimeHistorySchema = endpoint({
+  name: 'getHistory',
+  description:
+    "Read retained events of a room, oldest first. Page back with `before` set to the first item's `seq` while `hasMore`. `gap` means events are missing, so don't treat the range as contiguous. The room needs a matching rule with `history`. Requires `realtime:read`.",
+  path: '/realtime/rooms/history',
+  requestBody: object({
+    name: 'GetRealtimeHistoryArgs',
+    fields: {
+      projectId: projectIdField,
+      room: field({required: true, data: kRealtimeRoom}),
+      before: field({
+        required: false,
+        data: string('Only events older than this `seq`. Default: the latest.'),
+      }),
+      limit: field({
+        required: false,
+        data: number('1 to 500 (default 50), also capped by the rule.'),
+      }),
+    },
+  }),
+  responseBody: object({
+    name: 'GetRealtimeHistoryResult',
+    fields: {
+      items: field({
+        required: true,
+        data: mfdocConstruct.constructArray({type: historyItem}),
+      }),
+      hasMore: field({
+        required: true,
+        data: boolean('Older retained events exist before the first item.'),
+      }),
+      gap: field({
+        required: true,
+        data: boolean('Events are missing inside the range or at the head.'),
+      }),
+      epoch: field({
+        required: true,
+        data: mfdocConstruct.constructOrCombination({
+          types: [string(), mfdocConstruct.constructNull({})],
+        }),
+      }),
+      headSeq: field({
+        required: true,
+        data: mfdocConstruct.constructOrCombination({
+          types: [string(), mfdocConstruct.constructNull({})],
+        }),
+      }),
+    },
+  }),
+});
+
+export const deleteRealtimeSubjectEventsSchema = endpoint({
+  name: 'deleteSubjectEvents',
+  description:
+    'Erase every retained event a user (`sub`) published in the project, e.g. for a deletion request. Rooms stay and later events are unaffected. Recorded in the audit log. Requires `realtime:configure`.',
+  path: '/realtime/subjects/delete-events',
+  requestBody: object({
+    name: 'DeleteRealtimeSubjectEventsArgs',
+    fields: {
+      projectId: projectIdField,
+      sub: field({required: true, data: string('Token subject.')}),
+    },
+  }),
+  responseBody: object({
+    name: 'DeleteRealtimeSubjectEventsResult',
+    fields: {
+      deleted: field({
+        required: true,
+        data: number('How many retained events were removed.'),
+      }),
+    },
+  }),
+});

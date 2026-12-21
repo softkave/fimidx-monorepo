@@ -11,6 +11,7 @@ export const kRealtimeAuditActions = {
   publish: "publish",
   kick: "kick",
   revoke: "revoke",
+  deleteSubjectEvents: "delete_subject_events",
 } as const;
 
 export type RealtimeAuditAction =

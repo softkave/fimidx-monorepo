@@ -451,6 +451,22 @@ export type DeleteRealtimeRuleArgs = {
   projectId: string;
   ruleId: string;
 };
+export type DeleteRealtimeSubjectEventsArgs = {
+  /**
+   * The project ID
+   */
+  projectId: string;
+  /**
+   * Token subject.
+   */
+  sub: string;
+};
+export type DeleteRealtimeSubjectEventsResult = {
+  /**
+   * How many retained events were removed.
+   */
+  deleted: number;
+};
 export type ObjectSort = {
   field: string;
   direction: 'asc' | 'desc';
@@ -495,6 +511,73 @@ export type GetCallbacksResult = {
   limit: number;
   hasMore: boolean;
 };
+export type GetRealtimeHistoryArgs = {
+  /**
+   * The project ID
+   */
+  projectId: string;
+  /**
+   * Room name, e.g. `doc:123`. Matches `^[\w:.\-]{1,200}$`; `$` is reserved.
+   */
+  room: string;
+  /**
+   * Only events older than this `seq`. Default: the latest.
+   */
+  before?: string;
+  /**
+   * 1 to 500 (default 50), also capped by the rule.
+   */
+  limit?: number;
+};
+/**
+ * Display info the token carried.
+ */
+export type RealtimeMemberInfo = {
+  name?: string;
+  color?: string;
+  avatar?: string;
+};
+/**
+ * A user connection, or `server: true` for backend publishes.
+ */
+export type RealtimeHistorySender = {
+  sub?: string;
+  connectionId?: string;
+  /**
+   * Display info the token carried.
+   */
+  info?: RealtimeMemberInfo;
+  server?: boolean;
+};
+export type RealtimeHistoryItem = {
+  /**
+   * Room sequence number.
+   */
+  seq: string;
+  event: string;
+  data?: unknown;
+  /**
+   * A user connection, or `server: true` for backend publishes.
+   */
+  from: RealtimeHistorySender;
+  /**
+   * Unix time in milliseconds.
+   */
+  at: number;
+};
+export type GetRealtimeHistoryResult = {
+  items: Array<RealtimeHistoryItem>;
+  /**
+   * Older retained events exist before the first item.
+   */
+  hasMore: boolean;
+  /**
+   * Events are missing inside the range or at the head.
+   */
+  gap: boolean;
+  epoch: string | null;
+  headSeq: string | null;
+};
 export type GetRealtimeKeysArgs = {
   /**
    * The project ID
@@ -506,6 +589,34 @@ export type GetRealtimeKeysResult = {
    * [Array] A public key that verifies realtime tokens for a project.
    */
   keys: Array<RealtimeKey>;
+};
+export type GetRealtimePresenceArgs = {
+  /**
+   * The project ID
+   */
+  projectId: string;
+  /**
+   * Room name, e.g. `doc:123`. Matches `^[\w:.\-]{1,200}$`; `$` is reserved.
+   */
+  room: string;
+};
+export type RealtimePresenceMember = {
+  /**
+   * Token subject.
+   */
+  sub: string;
+  /**
+   * All of this user's connections in the room.
+   */
+  connectionIds: Array<string>;
+  /**
+   * Display info the token carried.
+   */
+  info?: RealtimeMemberInfo;
+  state?: unknown;
+};
+export type GetRealtimePresenceResult = {
+  members: Array<RealtimePresenceMember>;
 };
 export type GetRealtimeRoomsArgs = {
   /**

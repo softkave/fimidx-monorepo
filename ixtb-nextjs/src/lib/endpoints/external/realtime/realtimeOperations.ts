@@ -2,18 +2,29 @@ import type { IClientToken } from "fimidx-core/definitions/clientToken";
 import { kByTypes } from "fimidx-core/definitions/other";
 import { kFimidxPermissions } from "fimidx-core/definitions/permission";
 import type {
+  GetRealtimeHistoryEndpointArgs,
+  GetRealtimePresenceEndpointArgs,
   GetRealtimeRoomsEndpointArgs,
+  IDeleteRealtimeSubjectEventsEndpointResponse,
+  IGetRealtimeHistoryEndpointResponse,
+  IGetRealtimePresenceEndpointResponse,
   IGetRealtimeRoomsEndpointResponse,
   RealtimeServerMessage,
   RealtimeServerPublishResult,
 } from "fimidx-core/definitions/realtimeApi";
 import {
+  deleteRealtimeSubjectEventsEndpointSchema,
+  getRealtimeHistoryEndpointSchema,
+  getRealtimePresenceEndpointSchema,
   getRealtimeRoomsEndpointSchema,
   kickRealtimeEndpointSchema,
   revokeRealtimeEndpointSchema,
 } from "fimidx-core/definitions/realtimeApi";
 import {
+  deleteRealtimeSubjectHistory,
   getRealtimeActiveRooms,
+  getRealtimeRoomHistory,
+  getRealtimeRoomPresence,
   kickRealtimeConnections,
   publishRealtimeServerMessages,
 } from "fimidx-core/serverHelpers/realtime/realtimeActions";
@@ -70,6 +81,56 @@ export async function listRealtimeRooms(params: {
     session: params.caller,
   });
   return getRealtimeActiveRooms(input);
+}
+
+export async function getRealtimePresence(params: {
+  caller: RealtimeCaller;
+  input: GetRealtimePresenceEndpointArgs;
+}): Promise<IGetRealtimePresenceEndpointResponse> {
+  const input = getRealtimePresenceEndpointSchema.parse(params.input);
+  await authorizeRealtimeProject({
+    projectId: input.projectId,
+    action: kFimidxPermissions.realtime.read,
+    session: params.caller,
+  });
+  return getRealtimeRoomPresence(input);
+}
+
+export async function getRealtimeHistory(params: {
+  caller: RealtimeCaller;
+  input: GetRealtimeHistoryEndpointArgs;
+}): Promise<IGetRealtimeHistoryEndpointResponse> {
+  const input = getRealtimeHistoryEndpointSchema.parse(params.input);
+  await authorizeRealtimeProject({
+    projectId: input.projectId,
+    action: kFimidxPermissions.realtime.read,
+    session: params.caller,
+  });
+  return getRealtimeRoomHistory(input);
+}
+
+/** Removes a user's retained events, e.g. for an erasure request. */
+export async function deleteRealtimeSubjectEvents(params: {
+  caller: RealtimeCaller;
+  via: RealtimeAuditVia;
+  input: z.input<typeof deleteRealtimeSubjectEventsEndpointSchema>;
+}): Promise<IDeleteRealtimeSubjectEventsEndpointResponse> {
+  const input = deleteRealtimeSubjectEventsEndpointSchema.parse(params.input);
+  const project = await authorizeRealtimeProject({
+    projectId: input.projectId,
+    action: kFimidxPermissions.realtime.configure,
+    session: params.caller,
+  });
+  return auditRealtimeAction({
+    projectId: input.projectId,
+    groupId: project.orgId,
+    actor: auditActor(params.caller),
+    action: kRealtimeAuditActions.deleteSubjectEvents,
+    via: params.via,
+    details: { sub: input.sub },
+    run: () => deleteRealtimeSubjectHistory(input),
+    summarizeResult: (result) => ({ deleted: result.deleted }),
+  });
 }
 
 export async function publishRealtime(params: {

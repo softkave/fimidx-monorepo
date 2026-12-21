@@ -91,6 +91,9 @@ Server actions (all POST, helpers in
 | --- | --- | --- |
 | `/api/realtime/publish` | `realtime:publish` | `{projectId, messages: [{room \| toUsers, event, data?, id?, excludeConnectionId?, ephemeral?}]}`, up to 100 |
 | `/api/realtime/rooms/fetch` | `realtime:read` | `{projectId, pattern?, cursor?, limit?}` (1–500, default 100) |
+| `/api/realtime/rooms/presence` | `realtime:read` | `{projectId, room}`; the rule needs `presence` and not `broadcastOnly` |
+| `/api/realtime/rooms/history` | `realtime:read` | `{projectId, room, before?, limit?}` (1–500, default 50); the rule needs `history` |
+| `/api/realtime/subjects/delete-events` | `realtime:configure` | `{projectId, sub}`; erases the user's retained events, audited |
 | `/api/realtime/kick` | `realtime:kick` | `{projectId, room?, roomPattern?, sub?, connectionId?, jti?, code?, reason?}` |
 | `/api/realtime/revoke` | `realtime:kick` | `{projectId, jti? \| sub?, roomPattern?}` |
 
@@ -115,13 +118,26 @@ Server actions (all POST, helpers in
   (authorize, audit, run). A client token's own permissions decide, even
   when MCP also passes its creator's user ID.
 
-MCP tools (`/api/mcp`): `realtime_list_rooms` (`realtime:read`),
-`realtime_publish` (`realtime:publish`) and `realtime_kick` (`realtime:kick`).
+- Presence and history reads return the same shapes as the socket
+  (`members`; `items`, `hasMore`, `gap`, `epoch`, `headSeq`). A room with no
+  matching rule is a 404, and one whose rule lacks the feature a 400. History
+  pages are capped by the rule's `maxLength` and hidden past its retention,
+  exactly like socket reads. Neither read is audited (like active rooms);
+  both need `realtime:read`, so `configure` alone doesn't reveal content.
+- Deleting a subject's events covers every room in the project and leaves a
+  gap where each event was (`gap: true` in later reads). Retained events
+  only: connected clients keep what they received. Needs `realtime:configure`
+  because it is destructive and not a moderation step like kick.
+
+MCP tools (`/api/mcp`): `realtime_list_rooms`, `realtime_get_presence` and
+`realtime_get_history` (`realtime:read`), `realtime_publish`
+(`realtime:publish`), `realtime_kick` (`realtime:kick`) and
+`realtime_delete_subject_events` (`realtime:configure`).
 Projects resolve like the log tools (`projectId`, `orgName` + `projectName`,
 or `project` slug). Publishes from MCP and REST with the same token share one
 dedupe scope. Revoke is REST-only for now.
 
-Audit: every publish, kick and revoke that passes authorization writes a
+Audit: every publish, kick, revoke and subject deletion that passes authorization writes a
 `realtimeAudit` obj (`fimidx-core/src/serverHelpers/realtime/realtimeAudit.ts`)
 with `action`, `via` (`api` or `mcp`), `userId`, `clientTokenId`, the outcome
 and error message, and a request summary. Publish summaries keep room or

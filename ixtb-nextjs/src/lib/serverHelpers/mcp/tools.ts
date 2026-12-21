@@ -30,6 +30,9 @@ import {
 import { v7 as uuidv7 } from "uuid";
 import { z } from "zod";
 import {
+  deleteRealtimeSubjectEvents,
+  getRealtimeHistory,
+  getRealtimePresence,
   kickRealtime,
   listRealtimeRooms,
   publishRealtime,
@@ -63,6 +66,14 @@ const kRealtimeKickAnnotations: ToolAnnotations = {
   destructiveHint: true,
   idempotentHint: true,
   openWorldHint: true,
+};
+
+/** Permanently erases retained events; repeating it removes nothing more. */
+const kRealtimeDeleteAnnotations: ToolAnnotations = {
+  readOnlyHint: false,
+  destructiveHint: true,
+  idempotentHint: true,
+  openWorldHint: false,
 };
 
 /** Creates a new external feedback record; each call adds another item. */
@@ -879,6 +890,80 @@ export function createFimidxMcpServer(actor: FimidxMcpActor) {
   );
 
   server.registerTool(
+    "realtime_get_presence",
+    {
+      description:
+        "List who is currently in a realtime room: one member per user, with that user's connection IDs, display info and presence state. The room needs a matching realtime rule with presence enabled (and not broadcastOnly). Accepts projectId, orgName + projectName, or project slug. Requires realtime:read permission.",
+      annotations: kReadOnlyAnnotations,
+      inputSchema: {
+        ...mcpProjectSelectorShape,
+        room: z.string().min(1).describe("Exact room name, e.g. \"doc:123\"."),
+      },
+    },
+    async (args) => {
+      auditTool(actor, "realtime_get_presence");
+      try {
+        const projectId = await resolveProjectId(actor, args);
+        return textResult(
+          await getRealtimePresence({
+            caller: actor,
+            input: { projectId, room: args.room },
+          })
+        );
+      } catch (error) {
+        return errorResult(error);
+      }
+    }
+  );
+
+  server.registerTool(
+    "realtime_get_history",
+    {
+      description: [
+        "Read retained events of a realtime room, oldest first. The room needs a matching realtime rule with history enabled. Requires realtime:read permission.",
+        "",
+        "Page back with 'before' set to the first returned item's 'seq' while 'hasMore' is true. 'gap' true means events are missing (deleted, trimmed or lost), so don't treat the range as contiguous.",
+      ].join("\n"),
+      annotations: kReadOnlyAnnotations,
+      inputSchema: {
+        ...mcpProjectSelectorShape,
+        room: z.string().min(1).describe("Exact room name, e.g. \"doc:123\"."),
+        before: z
+          .string()
+          .regex(/^(0|[1-9]\d{0,19})$/)
+          .optional()
+          .describe("Only events older than this sequence number. Defaults to the latest."),
+        limit: z
+          .number()
+          .int()
+          .min(1)
+          .max(500)
+          .optional()
+          .describe("Maximum events. Defaults to 50; the rule may cap it lower."),
+      },
+    },
+    async (args) => {
+      auditTool(actor, "realtime_get_history");
+      try {
+        const projectId = await resolveProjectId(actor, args);
+        return textResult(
+          await getRealtimeHistory({
+            caller: actor,
+            input: {
+              projectId,
+              room: args.room,
+              before: args.before,
+              limit: args.limit,
+            },
+          })
+        );
+      } catch (error) {
+        return errorResult(error);
+      }
+    }
+  );
+
+  server.registerTool(
     "realtime_publish",
     {
       description: [
@@ -986,6 +1071,37 @@ export function createFimidxMcpServer(actor: FimidxMcpActor) {
           },
         });
         return textResult({ ok: true });
+      } catch (error) {
+        return errorResult(error);
+      }
+    }
+  );
+
+  server.registerTool(
+    "realtime_delete_subject_events",
+    {
+      description: [
+        "Permanently erase every retained realtime event a user published in a project, e.g. to honour a deletion request. Requires realtime:configure permission. Every call is recorded in the project's realtime audit log.",
+        "",
+        "Only retained history is erased; rooms, other users' events and future events are unaffected. Connected clients keep what they already received.",
+      ].join("\n"),
+      annotations: kRealtimeDeleteAnnotations,
+      inputSchema: {
+        ...mcpProjectSelectorShape,
+        sub: z.string().min(1).describe("User ID ('sub' claim) whose events to erase."),
+      },
+    },
+    async (args) => {
+      auditTool(actor, "realtime_delete_subject_events");
+      try {
+        const projectId = await resolveProjectId(actor, args);
+        return textResult(
+          await deleteRealtimeSubjectEvents({
+            caller: actor,
+            via: "mcp",
+            input: { projectId, sub: args.sub },
+          })
+        );
       } catch (error) {
         return errorResult(error);
       }

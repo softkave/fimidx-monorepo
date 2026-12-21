@@ -1,10 +1,19 @@
+import { kOwnServerErrorCodes, OwnServerError } from "../../common/error.js";
 import type {
+  IDeleteRealtimeSubjectEventsEndpointResponse,
+  IGetRealtimeHistoryEndpointResponse,
+  IGetRealtimePresenceEndpointResponse,
   RealtimeServerMessage,
   RealtimeServerPublishResult,
 } from "../../definitions/realtimeApi.js";
 import { kRealtimeErrorCodes } from "../../definitions/realtimeProtocol.js";
 import { payloadByteLength } from "../../realtime/codec.js";
+import {
+  deleteRealtimeSubjectEvents,
+  readRealtimeHistory,
+} from "../../realtime/history.js";
 import { listRealtimeActiveRooms } from "../../realtime/membership.js";
+import { readRealtimePresence } from "../../realtime/presence.js";
 import {
   publishToRoom,
   RealtimePublishConflictError,
@@ -148,4 +157,81 @@ export async function getRealtimeActiveRooms(
   ctx: RealtimeRedisContext = getRealtimeRedisContext(),
 ) {
   return listRealtimeActiveRooms(ctx, params);
+}
+
+async function ruleForRead(
+  projectId: string,
+  room: string,
+  storage: IObjStorage | undefined,
+) {
+  const rules = await getRealtimeRules({ projectId, storage });
+  const rule = selectRuleForRoom(rules, room);
+  if (!rule) {
+    throw new OwnServerError(
+      "No realtime rule matches this room",
+      kOwnServerErrorCodes.NotFound,
+    );
+  }
+  return rule;
+}
+
+/** Current members of a room, as clients with presence access see them. */
+export async function getRealtimeRoomPresence(params: {
+  projectId: string;
+  room: string;
+  storage?: IObjStorage;
+  ctx?: RealtimeRedisContext;
+}): Promise<IGetRealtimePresenceEndpointResponse> {
+  const rule = await ruleForRead(params.projectId, params.room, params.storage);
+  if (!rule.presence || rule.broadcastOnly) {
+    throw new OwnServerError(
+      "Presence isn't enabled for this room",
+      kOwnServerErrorCodes.BadRequest,
+    );
+  }
+  const ctx = params.ctx ?? getRealtimeRedisContext();
+  return {
+    members: await readRealtimePresence(ctx, params.projectId, params.room),
+  };
+}
+
+/** One page of retained events, bounded by the rule's retention. */
+export async function getRealtimeRoomHistory(params: {
+  projectId: string;
+  room: string;
+  before?: string;
+  limit: number;
+  storage?: IObjStorage;
+  ctx?: RealtimeRedisContext;
+}): Promise<IGetRealtimeHistoryEndpointResponse> {
+  const rule = await ruleForRead(params.projectId, params.room, params.storage);
+  if (!rule.history) {
+    throw new OwnServerError(
+      "History isn't enabled for this room",
+      kOwnServerErrorCodes.BadRequest,
+    );
+  }
+  const ctx = params.ctx ?? getRealtimeRedisContext();
+  const page = await readRealtimeHistory(ctx, {
+    projectId: params.projectId,
+    room: params.room,
+    before: params.before,
+    limit: Math.min(params.limit, rule.history.maxLength),
+    retentionMs: rule.history.retentionSec * 1000,
+  });
+  return {
+    items: page.items,
+    hasMore: page.hasMore,
+    gap: page.gap,
+    epoch: page.epoch,
+    headSeq: page.headSeq,
+  };
+}
+
+/** Erases every retained event a user published in the project. */
+export async function deleteRealtimeSubjectHistory(
+  params: { projectId: string; sub: string },
+  ctx: RealtimeRedisContext = getRealtimeRedisContext(),
+): Promise<IDeleteRealtimeSubjectEventsEndpointResponse> {
+  return deleteRealtimeSubjectEvents(ctx, params);
 }

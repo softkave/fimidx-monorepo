@@ -25,8 +25,11 @@ Available tools:
 - `list_logs` — query and paginate project logs.
 - `list_log_fields` — list indexed log fields for a project.
 - `realtime_list_rooms` — list realtime rooms with connected clients (`realtime:read`).
+- `realtime_get_presence` — list the members currently in a realtime room (`realtime:read`).
+- `realtime_get_history` — read a room's retained events (`realtime:read`).
 - `realtime_publish` — publish server events to realtime rooms or users (`realtime:publish`).
 - `realtime_kick` — disconnect live realtime clients (`realtime:kick`).
+- `realtime_delete_subject_events` — erase a user's retained realtime events (`realtime:configure`).
 - `report_issue` — create a follow-up issue in ChoreBuddy.
 
 Configure issue reporting on the server with `CHOREBUDDY_API_TOKEN` and `CHOREBUDDY_LIST_ID`. `CHOREBUDDY_API_URL` is optional and defaults to `https://chorebuddy.fimidara.com`.

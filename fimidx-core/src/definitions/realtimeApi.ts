@@ -11,7 +11,12 @@ import {
   realtimeRoomPatternSchema,
   realtimeRuleSettingsSchema,
 } from "./realtime.js";
-import { realtimeEventNameSchema } from "./realtimeProtocol.js";
+import {
+  type realtimeHistoryItemSchema,
+  realtimeEventNameSchema,
+  type realtimePresenceMemberSchema,
+  realtimeSeqSchema,
+} from "./realtimeProtocol.js";
 import { kId0 } from "./system.js";
 
 /**
@@ -241,6 +246,46 @@ export const revokeRealtimeEndpointSchema = z
     message: "Provide a jti or a sub to revoke",
   });
 
+export const getRealtimePresenceEndpointSchema = z.object({
+  projectId: realtimeProjectIdSchema,
+  room: realtimeRoomNameSchema,
+});
+
+export const getRealtimeHistoryEndpointSchema = z.object({
+  projectId: realtimeProjectIdSchema,
+  room: realtimeRoomNameSchema,
+  /** Read events older than this sequence (exclusive); the latest if omitted. */
+  before: realtimeSeqSchema.optional(),
+  limit: z.number().int().min(1).max(500).default(50),
+});
+
+export const deleteRealtimeSubjectEventsEndpointSchema = z.object({
+  projectId: realtimeProjectIdSchema,
+  sub: subSchema,
+});
+
+export interface IGetRealtimePresenceEndpointResponse {
+  /** One entry per user, with all of that user's connection IDs. */
+  members: z.infer<typeof realtimePresenceMemberSchema>[];
+}
+
+export interface IGetRealtimeHistoryEndpointResponse {
+  /** Oldest first. */
+  items: z.infer<typeof realtimeHistoryItemSchema>[];
+  /** Older retained events exist before the first item. */
+  hasMore: boolean;
+  /** Events are missing inside the range or at the head. */
+  gap: boolean;
+  epoch: string | null;
+  /** The room's latest sequence, or null if it has none. */
+  headSeq: string | null;
+}
+
+export interface IDeleteRealtimeSubjectEventsEndpointResponse {
+  /** Retained events removed from history. */
+  deleted: number;
+}
+
 export type PublishRealtimeEndpointArgs = z.input<
   typeof publishRealtimeEndpointSchema
 >;
@@ -252,4 +297,14 @@ export type KickRealtimeEndpointArgs = z.input<
 >;
 export type RevokeRealtimeEndpointArgs = z.input<
   typeof revokeRealtimeEndpointSchema
+>;
+
+export type GetRealtimePresenceEndpointArgs = z.input<
+  typeof getRealtimePresenceEndpointSchema
+>;
+export type GetRealtimeHistoryEndpointArgs = z.input<
+  typeof getRealtimeHistoryEndpointSchema
+>;
+export type DeleteRealtimeSubjectEventsEndpointArgs = z.input<
+  typeof deleteRealtimeSubjectEventsEndpointSchema
 >;

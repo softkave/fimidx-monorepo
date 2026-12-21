@@ -39,6 +39,10 @@ const envSchema = z.object({
   /** Connection-slot lease; a crashed node's slots free after this. */
   REALTIME_CONNECTION_LEASE_MS: intFromEnv(kRealtimeConnectionLeaseMs),
   REALTIME_DRAIN_BATCH_INTERVAL_MS: intFromEnv(200),
+  /** How often usage counters go to Redis; a crash loses at most this much. */
+  REALTIME_USAGE_FLUSH_MS: intFromEnv(10_000),
+  /** How often one node copies daily usage from Redis to Mongo. */
+  REALTIME_USAGE_SYNC_MS: intFromEnv(60_000),
 });
 
 export type RealtimeNodeConfig = ReturnType<typeof getRealtimeNodeConfig>;
@@ -70,6 +74,8 @@ export function getRealtimeNodeConfig(
     policyCacheTtlMs: kRealtimeLimits.policyCacheTtlMs as number,
     redisOutageCloseMs: parsed.REALTIME_REDIS_OUTAGE_CLOSE_MS,
     connectionLeaseMs: parsed.REALTIME_CONNECTION_LEASE_MS,
+    usageFlushMs: parsed.REALTIME_USAGE_FLUSH_MS,
+    usageSyncMs: parsed.REALTIME_USAGE_SYNC_MS,
     limits: {
       maxUnauthenticatedPerNode: parsed.REALTIME_MAX_UNAUTHENTICATED_PER_NODE,
       maxUnauthenticatedPerIp: parsed.REALTIME_MAX_UNAUTHENTICATED_PER_IP,

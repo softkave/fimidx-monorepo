@@ -4,6 +4,7 @@ import { RealtimePolicyCache } from "fimidx-core/realtime/policyCache";
 import { RealtimeRedisKeys } from "fimidx-core/realtime/redisKeys";
 import { RealtimeRevocations } from "fimidx-core/realtime/revocations";
 import { createStorageRealtimePolicyLoader } from "fimidx-core/serverHelpers/realtime/realtimePolicyLoader";
+import { syncRealtimeUsageToStore } from "fimidx-core/serverHelpers/realtime/realtimeUsage";
 import type { RealtimePolicyLoader } from "fimidx-core/realtime/policyCache";
 import { getRealtimeNodeConfig, type RealtimeNodeConfig } from "./config.js";
 import { createConsoleLogger, type RealtimeLogger } from "./logger.js";
@@ -53,6 +54,7 @@ export async function createRealtimeNode(options: CreateRealtimeNodeOptions = {}
     ),
     revocations: new RealtimeRevocations(redis, keys),
     logger,
+    syncUsage: syncRealtimeUsageToStore,
   });
 
   return {

@@ -209,6 +209,28 @@ the oplog), then rerun `pnpm check:deps`.
   every third of `REALTIME_CONNECTION_LEASE_MS` (90s), so a dead node's slots
   free themselves within one lease.
 
+### Usage
+
+Daily per-project totals (UTC days), for quotas and future billing:
+`connectionMs`, `connections` (authenticated opens), `peakConnections`,
+`messagesIn`/`bytesIn` (frames after auth), `messagesOut`/`bytesOut` (frames
+sent to authenticated sockets) and `publishes` (accepted socket and server
+publishes, not duplicates or errors).
+
+- Each node counts in memory (`RealtimeUsageMeter` in
+  `fimidx-core/src/realtime/usage.ts`) and adds its deltas to a Redis hash per
+  project-day every `REALTIME_USAGE_FLUSH_MS` (10s) and when draining. A crash
+  loses at most one interval; a failed flush is retried. Connection time is
+  split at midnight. Peak connections come from the cluster-wide project
+  connection slots, kept as a max.
+- Server publishes (`publishRealtimeServerMessages`) add to `publishes`
+  directly.
+- Every `REALTIME_USAGE_SYNC_MS` (60s) one node (Redis lock) copies today's
+  and yesterday's totals to Mongo `realtimeUsage` objs, one per project-day;
+  stopping nodes sync too. Redis totals are the source and expire after 8
+  days, so copying again is safe. Read with `getRealtimeUsage`; the usage page
+  is phase 3.
+
 ### Sample app
 
 `fimidx-realtime/sample/` is a browser chat on the SDK: a token route built

@@ -32,7 +32,7 @@ import {
   type IRealtimeControlMessage,
 } from "fimidx-core/realtime/control";
 import {
-  acquireRealtimeConnectionSlot,
+  acquireRealtimeConnectionSlotCount,
   consumeRealtimeRates,
   LocalTokenBucket,
   releaseRealtimeConnectionSlot,
@@ -59,6 +59,10 @@ import {
   RealtimeAuthError,
   verifyRealtimeToken,
 } from "fimidx-core/realtime/token";
+import {
+  flushRealtimeUsage,
+  RealtimeUsageMeter,
+} from "fimidx-core/realtime/usage";
 import type { RealtimeNodeConfig } from "./config.js";
 import { createSampler, type RealtimeLogger } from "./logger.js";
 import { RealtimeMetrics } from "./metrics.js";
@@ -126,6 +130,12 @@ export interface RealtimeNodeDeps {
   revocations: RealtimeRevocations;
   logger: RealtimeLogger;
   metrics?: RealtimeMetrics;
+  /** Copies daily usage from Redis to durable storage. */
+  syncUsage?: (params: {
+    ctx: { redis: Redis; keys: RealtimeRedisKeys };
+    sinceMs: number;
+    lockMs?: number;
+  }) => Promise<number>;
 }
 
 const kMaxQueuedFramesPerConnection = 64;
@@ -145,6 +155,8 @@ export class RealtimeNode {
   private readonly membership: RealtimeMembershipRegistry;
   /** A membership write failed; reconcile on the next lease renewal. */
   private membershipDirty = false;
+  readonly usage = new RealtimeUsageMeter();
+  private readonly syncUsageDeps?: RealtimeNodeDeps["syncUsage"];
 
   private app?: uWS.TemplatedApp;
   private adminApp?: uWS.TemplatedApp;
@@ -180,6 +192,7 @@ export class RealtimeNode {
     this.logger = deps.logger;
     this.metrics = deps.metrics ?? new RealtimeMetrics();
     this.ctx = { redis: deps.redis, keys: deps.keys };
+    this.syncUsageDeps = deps.syncUsage;
     this.membership = new RealtimeMembershipRegistry(
       deps.redis,
       deps.keys,
@@ -278,7 +291,9 @@ export class RealtimeNode {
         this.config.connectionLeaseMs / 3
       ),
       setInterval(() => void this.pingRedis(), 5_000),
-      setInterval(() => this.upgradesByIp.clear(), 10_000)
+      setInterval(() => this.upgradesByIp.clear(), 10_000),
+      setInterval(() => void this.flushUsage(), this.config.usageFlushMs),
+      setInterval(() => void this.syncUsage(), this.config.usageSyncMs)
     );
     for (const timer of this.timers) timer.unref();
 
@@ -315,6 +330,7 @@ export class RealtimeNode {
 
     await this.renewSlots().catch(() => {});
     await this.membership.release().catch(() => {});
+    await this.flushUsage();
   }
 
   async stop() {
@@ -322,6 +338,8 @@ export class RealtimeNode {
     this.stopped = true;
     for (const timer of this.timers) clearInterval(timer);
     this.timers = [];
+    await this.flushUsage();
+    await this.syncUsage({ force: true });
     if (this.outageTimer) clearTimeout(this.outageTimer);
     if (this.adminListenSocket) {
       uWS.us_listen_socket_close(this.adminListenSocket);
@@ -331,6 +349,39 @@ export class RealtimeNode {
     this.app?.close();
     this.adminApp?.close();
     this.metrics.close();
+  }
+
+  // --- Usage ---
+
+  private async flushUsage() {
+    const deltas = this.usage.take();
+    if (!deltas.length) return;
+    const { unflushed, error } = await flushRealtimeUsage(this.ctx, deltas);
+    if (unflushed.length) {
+      this.usage.restore(unflushed);
+      this.metrics.inc("realtime_usage_flush_failures_total");
+      if (this.sample("usage-flush")) {
+        this.logger.warn("Realtime usage flush failed", { error });
+      }
+    }
+  }
+
+  private async syncUsage(options: { force?: boolean } = {}) {
+    if (!this.syncUsageDeps || this.redis.status !== "ready") return;
+    try {
+      await this.syncUsageDeps({
+        ctx: this.ctx,
+        // Yesterday too, for the minutes after midnight.
+        sinceMs: Date.now() - 2 * 24 * 60 * 60 * 1000,
+        // One node per interval; a stopping node syncs its last flush anyway.
+        lockMs: options.force ? undefined : this.config.usageSyncMs / 2,
+      });
+    } catch (error) {
+      this.metrics.inc("realtime_usage_sync_failures_total");
+      if (this.sample("usage-sync")) {
+        this.logger.warn("Realtime usage sync failed", { error });
+      }
+    }
   }
 
   // --- Redis health ---
@@ -574,6 +625,12 @@ export class RealtimeNode {
       return;
     }
 
+    const pid = conn.identity?.claims.pid;
+    if (pid) {
+      this.usage.add(pid, "messagesIn", 1);
+      this.usage.add(pid, "bytesIn", message.byteLength);
+    }
+
     const bytes = conn.bytesBucket.consume(message.byteLength);
     if (!bytes.allowed) {
       this.metrics.inc("realtime_rate_limited_total", { scope: "connection_bytes" });
@@ -656,10 +713,11 @@ export class RealtimeNode {
       { scope: "user", id: `${claims.pid}:${claims.sub}`, limit: limits.maxConnectionsPerUser },
       { scope: "project", id: claims.pid, limit: limits.maxConnectionsPerProject },
     ];
+    let projectConnections = 0;
     for (const slot of slots) {
-      let admitted = false;
+      let held = 0;
       try {
-        admitted = await acquireRealtimeConnectionSlot(this.ctx, {
+        held = await acquireRealtimeConnectionSlotCount(this.ctx, {
           ...slot,
           connectionId: conn.id,
           leaseMs: this.config.connectionLeaseMs,
@@ -668,7 +726,8 @@ export class RealtimeNode {
         return this.closeConnection(conn, kRealtimeCloseCodes.serviceRestart, "unavailable");
       }
 
-      if (!admitted) {
+      if (slot.scope === "project") projectConnections = held;
+      if (!held) {
         this.metrics.inc("realtime_rate_limited_total", { scope: `${slot.scope}_connections` });
         return this.closeConnection(conn, kRealtimeCloseCodes.rateLimited, `${slot.scope} connection limit`);
       }
@@ -690,6 +749,8 @@ export class RealtimeNode {
     }
 
     projectConns.add(conn);
+    this.usage.connectionOpened(claims.pid);
+    this.usage.observeConnections(claims.pid, projectConnections);
     this.metrics.inc("realtime_auth_success_total");
     this.send(conn, {
       op: "authenticated",
@@ -977,6 +1038,7 @@ export class RealtimeNode {
         history: rule.history,
       });
       this.metrics.inc("realtime_publishes_total", { source: "socket" });
+      this.usage.add(claims.pid, "publishes", 1);
       this.send(conn, {
         op: "ack",
         id: frame.id,
@@ -1292,6 +1354,11 @@ export class RealtimeNode {
     const status = conn.ws.send(json, false);
     this.metrics.inc("realtime_messages_out_total");
     this.metrics.inc("realtime_bytes_out_total", {}, json.length);
+    const pid = conn.identity?.claims.pid;
+    if (pid) {
+      this.usage.add(pid, "messagesOut", 1);
+      this.usage.add(pid, "bytesOut", json.length);
+    }
     // uWS closes the socket itself when a send is dropped
     // (closeOnBackpressureLimit), so slow consumers never buffer unboundedly.
     if (status === 2) this.metrics.inc("realtime_backpressure_closes_total");
@@ -1359,7 +1426,7 @@ export class RealtimeNode {
     const pid = conn.identity?.claims.pid;
     if (pid) {
       const set = this.connectionsByProject.get(pid);
-      set?.delete(conn);
+      if (set?.delete(conn)) this.usage.connectionClosed(pid);
       if (set && set.size === 0) this.connectionsByProject.delete(pid);
     }
 

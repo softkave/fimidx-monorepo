@@ -11,6 +11,7 @@ import {
   RealtimePublishUncertainError,
 } from "../../realtime/publish.js";
 import { isValidRoomName, selectRuleForRoom } from "../../realtime/rooms.js";
+import { flushRealtimeUsage, realtimeUsageDay } from "../../realtime/usage.js";
 import type { IObjStorage } from "../../storage/types.js";
 import {
   getRealtimeRedisContext,
@@ -96,6 +97,25 @@ export async function publishRealtimeServerMessages(params: {
           throw error;
         }
       }
+    }
+  }
+
+  const accepted = results.filter(
+    (r) => r.status === "published" || r.status === "ephemeral",
+  ).length;
+  if (accepted) {
+    const { error } = await flushRealtimeUsage(ctx, [
+      {
+        projectId,
+        day: realtimeUsageDay(),
+        counters: { publishes: accepted },
+        peakConnections: 0,
+      },
+    ]);
+    if (error) {
+      // Not fimidxConsoleLogger: that needs web-app config, and socket nodes
+      // import this module.
+      console.error("Failed to record realtime usage", { projectId, error });
     }
   }
 

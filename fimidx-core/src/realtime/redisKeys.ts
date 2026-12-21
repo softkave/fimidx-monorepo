@@ -128,6 +128,10 @@ export class RealtimeRedisKeys {
     return `${this.prefix}rt:usage:days`;
   }
 
+  usageSyncLock() {
+    return `${this.prefix}rt:lock:usagesync`;
+  }
+
   policyLock(projectId: string) {
     return `${this.prefix}rt:lock:policy:${projectId}`;
   }

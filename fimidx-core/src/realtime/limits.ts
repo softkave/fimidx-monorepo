@@ -185,7 +185,8 @@ export class LocalTokenBucket {
 /**
  * Connection slots: sorted set of connectionId -> lease expiry ms. Nodes renew
  * leases for live connections, so a crashed node's slots free themselves.
- * ARGV: connectionId, limit, nowMs, leaseMs. Returns 1 if admitted.
+ * ARGV: connectionId, limit, nowMs, leaseMs. Returns the slots held after
+ * admitting, or 0 if full.
  */
 const kAcquireSlotScript = `
 redis.call("ZREMRANGEBYSCORE", KEYS[1], "-inf", ARGV[3])
@@ -194,11 +195,19 @@ if not redis.call("ZSCORE", KEYS[1], ARGV[1]) then
 end
 redis.call("ZADD", KEYS[1], tonumber(ARGV[3]) + tonumber(ARGV[4]), ARGV[1])
 redis.call("PEXPIRE", KEYS[1], tonumber(ARGV[4]))
-return 1`;
+return redis.call("ZCARD", KEYS[1])`;
 
 export const kRealtimeConnectionLeaseMs = 90_000;
 
 export async function acquireRealtimeConnectionSlot(
+  ctx: { redis: Redis; keys: RealtimeRedisKeys },
+  params: Parameters<typeof acquireRealtimeConnectionSlotCount>[1]
+) {
+  return (await acquireRealtimeConnectionSlotCount(ctx, params)) > 0;
+}
+
+/** Like `acquireRealtimeConnectionSlot`, returning the slots now held (0 if full). */
+export async function acquireRealtimeConnectionSlotCount(
   ctx: { redis: Redis; keys: RealtimeRedisKeys },
   params: {
     scope: string;
@@ -218,7 +227,7 @@ export async function acquireRealtimeConnectionSlot(
     String(params.nowMs ?? Date.now()),
     String(params.leaseMs ?? kRealtimeConnectionLeaseMs)
   );
-  return result === 1;
+  return Number(result);
 }
 
 export async function releaseRealtimeConnectionSlot(

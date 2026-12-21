@@ -145,6 +145,9 @@ globalThis.check = [FimidxEndpoints, createRealtimeClient];
   if (code.includes('mintRealtimeToken')) {
     throw new Error('Browser bundle includes signing code');
   }
+  if (/\bfrom\s*["']react["']|require\(["']react["']\)/.test(code)) {
+    throw new Error('Browser bundle pulled in react without the hooks entry');
+  }
   console.log(
     `  browser ok (${Math.round(code.length / 1024)} KiB unminified)`,
   );
@@ -208,6 +211,73 @@ export {pending, pattern, status, token};
   );
   run(path.join(work, 'node_modules/.bin/tsc'), ['-p', '.'], work);
   console.log('  types ok');
+
+  step('React: hooks entry works once react is installed (optional peer)');
+  run(
+    'npm',
+    ['install', '--no-save', '--no-audit', '--no-fund', '--loglevel=error', 'react@^19', '@types/react@^19'],
+    work,
+  );
+  writeFileSync(
+    path.join(work, 'react-check.mjs'),
+    `
+import assert from 'node:assert/strict';
+import {RealtimeProvider, useRealtimeRoom, usePresence} from 'fimidx/realtime/react';
+assert.equal(typeof RealtimeProvider, 'function');
+assert.equal(typeof useRealtimeRoom, 'function');
+assert.equal(typeof usePresence, 'function');
+console.log('  react entry ok');
+`,
+  );
+  process.stdout.write(run('node', ['react-check.mjs'], work));
+  writeFileSync(
+    path.join(work, 'react-types.ts'),
+    `
+import {useRealtimeRoom, useRealtimeEvent, usePresence} from 'fimidx/realtime/react';
+import {defineRealtimeEvents} from 'fimidx/realtime';
+
+const events = defineRealtimeEvents({'x.y': {parse: (v: unknown) => v as {n: number}}});
+export function useThing(id: string) {
+  const room = useRealtimeRoom(\`x:\${id}\`, {events});
+  useRealtimeEvent(room, 'x.y', data => data.n.toFixed());
+  return usePresence(room).map(m => m.sub);
+}
+`,
+  );
+  writeFileSync(
+    path.join(work, 'tsconfig.react.json'),
+    JSON.stringify({
+      compilerOptions: {
+        module: 'nodenext',
+        moduleResolution: 'nodenext',
+        target: 'es2022',
+        strict: true,
+        noEmit: true,
+        skipLibCheck: false,
+        types: ['node'],
+        lib: ['es2022', 'dom'],
+      },
+      files: ['react-types.ts'],
+    }),
+  );
+  run(path.join(work, 'node_modules/.bin/tsc'), ['-p', 'tsconfig.react.json'], work);
+  const hooksBundle = await esbuild.build({
+    absWorkingDir: work,
+    stdin: {
+      contents: "export * from 'fimidx/realtime/react';",
+      resolveDir: work,
+    },
+    bundle: true,
+    platform: 'browser',
+    format: 'esm',
+    external: ['react'],
+    write: false,
+    logLevel: 'silent',
+  });
+  if (hooksBundle.outputFiles[0].text.includes('node:')) {
+    throw new Error('React hooks bundle references Node built-ins');
+  }
+  console.log('  react types and browser bundle ok');
 
   console.log('fimidx package verified');
 } finally {

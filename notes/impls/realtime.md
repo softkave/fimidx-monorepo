@@ -366,6 +366,29 @@ a separate worker delivers them.
   4143, `/healthz` and `/metrics`). Metrics: `realtime_webhook_events_total{result}`,
   `realtime_webhook_deliveries_total{result}`.
 
+### React hooks
+
+`fimidx/realtime/react` (source `fimidx-js/src/realtime/react/index.ts`). `react`
+is an optional peer dependency (`>=18`): no other entry point imports it, which
+the tests check in the built output and by loading `fimidx`, `fimidx/realtime`
+and `fimidx/realtime/server` with `react` made unresolvable.
+`scripts/verify-pack.mjs` also installs the tarball without react, then with it,
+and type-checks and bundles the hooks.
+
+- `<RealtimeProvider client>` (the app creates and closes the client),
+  `useRealtimeClient`, `useRealtimeStatus`.
+- `useRealtimeRoom(name | null, {events?})` joins on mount and leaves when the
+  last component using that room unmounts. Rooms are shared per client and
+  name, and a leave waits one microtask so StrictMode's double effects and
+  component swaps don't cost a leave and rejoin. It returns null on the server,
+  on the first render and for a null name. The first component to join a name
+  decides its `events`.
+- `useRealtimeRoomState(room)`, `useRealtimeEvent(room, event, handler)` (typed;
+  the latest handler always runs without resubscribing), `useRealtimeMessages`,
+  `useRealtimeResync`, `useRealtimeLeft`, `usePresence(room)`,
+  `usePresenceState(room, state)` (re-sends only when the value changes).
+- Tests: `fimidx-realtime/src/__tests__/react.test.ts` (jsdom, real nodes).
+
 ### Sample app
 
 `fimidx-realtime/sample/` is a browser chat on the SDK: a token route built

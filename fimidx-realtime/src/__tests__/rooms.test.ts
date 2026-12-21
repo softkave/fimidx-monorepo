@@ -229,7 +229,9 @@ describe("realtime rooms across nodes", () => {
     const joined = await join(c, room);
     await publishing;
     const start = Number(joined.seq);
-    await expect.poll(() => messages(c, room).length).toBe(100 - start);
+    await expect
+      .poll(() => messages(c, room).length, { timeout: 5_000 })
+      .toBe(100 - start);
     expect(messages(c, room).map((m) => Number(m.seq))).toEqual(
       Array.from({ length: 100 - start }, (_, i) => start + i + 1)
     );

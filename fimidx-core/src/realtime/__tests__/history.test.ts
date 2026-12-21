@@ -6,6 +6,7 @@ import {
   deleteRealtimeSubjectEvents,
   historyFrame,
   readRealtimeHistory,
+  readRealtimeReplay,
 } from "../history.js";
 import { publishToRoom } from "../publish.js";
 
@@ -203,5 +204,71 @@ describe("realtime history", () => {
         redis.keys.subjectIndex(target.projectId, "alice"),
       ),
     ).toBe(0);
+  });
+
+  describe("replay", () => {
+    const replay = (
+      target: { projectId: string; room: string },
+      afterSeq: string,
+      throughSeq: string,
+      extra: { maxEvents?: number; maxBytes?: number; nowMs?: number } = {},
+    ) =>
+      readRealtimeReplay(redis, {
+        ...target,
+        afterSeq,
+        throughSeq,
+        retentionMs,
+        ...extra,
+      });
+
+    it("returns the events after the cursor through the watermark", async () => {
+      const target = ids();
+      await publish(target, "alice", 6);
+      const result = await replay(target, "2", "5");
+      expect(result.ok).toBe(true);
+      if (result.ok) {
+        expect(result.items.map((i) => i.seq)).toEqual(["3", "4", "5"]);
+        expect(result.items[0]).toMatchObject({ event: "note", data: { i: 3 } });
+      }
+      expect(await replay(target, "6", "6")).toEqual({ ok: true, items: [] });
+    });
+
+    it("refuses ranges with deleted, trimmed, expired or oversized events", async () => {
+      const target = ids();
+      await publish(target, "alice", 2);
+      await publish(target, "bob", 1);
+      await deleteRealtimeSubjectEvents(redis, {
+        projectId: target.projectId,
+        sub: "alice",
+      });
+      expect(await replay(target, "0", "3")).toMatchObject({
+        ok: false,
+        reason: "gap",
+      });
+      expect(await replay(target, "2", "3")).toMatchObject({ ok: true });
+
+      const small = ids();
+      await publish(small, null, 8, { history: { maxLength: 3, retentionSec: 3_600 } });
+      expect(await replay(small, "2", "8")).toMatchObject({ ok: false, reason: "gap" });
+      expect(await replay(small, "5", "8")).toMatchObject({ ok: true });
+
+      const old = ids();
+      await publish(old, null, 2, { nowMs: Date.now() - 2 * retentionMs });
+      expect(await replay(old, "0", "2")).toMatchObject({
+        ok: false,
+        reason: "expired",
+      });
+
+      const big = ids();
+      await publish(big, null, 5);
+      expect(await replay(big, "0", "5", { maxEvents: 4 })).toMatchObject({
+        ok: false,
+        reason: "too_large",
+      });
+      expect(await replay(big, "0", "5", { maxBytes: 10 })).toMatchObject({
+        ok: false,
+        reason: "too_large",
+      });
+    });
   });
 });

@@ -76,6 +76,8 @@ export function getRealtimeNodeConfig(
     connectionLeaseMs: parsed.REALTIME_CONNECTION_LEASE_MS,
     usageFlushMs: parsed.REALTIME_USAGE_FLUSH_MS,
     usageSyncMs: parsed.REALTIME_USAGE_SYNC_MS,
+    /** Live messages held per joining member before it must resync. */
+    joinBufferEnvelopes: kRealtimeLimits.maxJoinBufferEnvelopes as number,
     limits: {
       maxUnauthenticatedPerNode: parsed.REALTIME_MAX_UNAUTHENTICATED_PER_NODE,
       maxUnauthenticatedPerIp: parsed.REALTIME_MAX_UNAUTHENTICATED_PER_IP,

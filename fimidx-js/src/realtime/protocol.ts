@@ -181,6 +181,8 @@ export type RealtimeServerFrame =
       epoch: string;
       seq: string;
       presence?: RealtimePresenceMember[];
+      /** Every missed event is replayed after this frame, in order. */
+      resumed?: boolean;
     }
   | {op: 'left'; id?: string; room: string; code?: number; reason?: string}
   | {

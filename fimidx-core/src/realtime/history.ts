@@ -12,6 +12,9 @@ type Ctx = { redis: Redis; keys: RealtimeRedisKeys };
 
 /** Soft cap on the serialized size of one page, so a page stays sendable. */
 export const kRealtimeHistoryPageBytes = 512 * 1024;
+/** A resume replays at most this many events or bytes; beyond that, resync. */
+export const kRealtimeReplayMaxEvents = 1_000;
+export const kRealtimeReplayMaxBytes = 4 * 1024 * 1024;
 
 export interface RealtimeHistoryPage {
   /** Oldest first. */
@@ -115,6 +118,60 @@ function parseEntry(id: string, fields: string[]): RealtimeHistoryItem | null {
   } catch {
     return null;
   }
+}
+
+export type RealtimeReplayResult =
+  | { ok: true; items: RealtimeHistoryItem[] }
+  | { ok: false; reason: "gap" | "too_large" | "expired" };
+
+/**
+ * The events after `afterSeq` through `throughSeq`, only if the whole range is
+ * retained and contiguous. A deleted, trimmed or expired event anywhere in the
+ * range fails the replay, so a resumed client never silently skips one.
+ */
+export async function readRealtimeReplay(
+  ctx: Ctx,
+  params: {
+    projectId: string;
+    room: string;
+    afterSeq: string;
+    throughSeq: string;
+    retentionMs: number;
+    maxEvents?: number;
+    maxBytes?: number;
+    nowMs?: number;
+  }
+): Promise<RealtimeReplayResult> {
+  const expected = Number(BigInt(params.throughSeq) - BigInt(params.afterSeq));
+  const maxEvents = params.maxEvents ?? kRealtimeReplayMaxEvents;
+  if (expected <= 0) return { ok: true, items: [] };
+  if (expected > maxEvents) return { ok: false, reason: "too_large" };
+
+  const raw = await ctx.redis.xrange(
+    ctx.keys.roomHistory(params.projectId, params.room),
+    `(${params.afterSeq}-0`,
+    `${params.throughSeq}-0`,
+    "COUNT",
+    expected + 1
+  );
+  if (raw.length !== expected) return { ok: false, reason: "gap" };
+
+  const minTime = (params.nowMs ?? Date.now()) - params.retentionMs;
+  const maxBytes = params.maxBytes ?? kRealtimeReplayMaxBytes;
+  const items: RealtimeHistoryItem[] = [];
+  let bytes = 0;
+  let previous = BigInt(params.afterSeq);
+  for (const [id, fields] of raw) {
+    const item = parseEntry(id, fields);
+    if (!item || BigInt(item.seq) !== previous + 1n) return { ok: false, reason: "gap" };
+    if (item.at < minTime) return { ok: false, reason: "expired" };
+    bytes += JSON.stringify(item).length;
+    if (bytes > maxBytes) return { ok: false, reason: "too_large" };
+    previous = BigInt(item.seq);
+    items.push(item);
+  }
+
+  return { ok: true, items };
 }
 
 export function historyFrame(

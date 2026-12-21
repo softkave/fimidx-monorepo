@@ -228,6 +228,8 @@ export class RealtimeRoom<M extends RealtimeEventMap = RealtimeEventMap> {
   presence?: RealtimePresenceMember[];
   /** @internal The state to re-announce after a reconnect. */
   localPresence?: Record<string, unknown>;
+  /** @internal The last join asked the server to resume from `cursor`. */
+  resumeRequested = false;
 
   private readonly members = new Map<string, RealtimePresenceMember>();
   private readonly presenceEvents = new Emitter<RealtimePresenceMember[]>();
@@ -367,9 +369,13 @@ export class RealtimeRoom<M extends RealtimeEventMap = RealtimeEventMap> {
     onError: (error: unknown) => void,
   ) {
     const rejoined = this.everJoined;
+    const requestedResume = this.resumeRequested;
+    this.resumeRequested = false;
     this.state = 'joined';
     this.everJoined = true;
-    this.cursor = {epoch: frame.epoch, seq: frame.seq};
+    // A resumed join replays every event after the cursor, so the cursor only
+    // advances as those events arrive. Otherwise it is the room's position now.
+    if (!frame.resumed) this.cursor = {epoch: frame.epoch, seq: frame.seq};
     this.members.clear();
     for (const member of frame.presence ?? []) {
       this.members.set(member.sub, member);
@@ -377,7 +383,8 @@ export class RealtimeRoom<M extends RealtimeEventMap = RealtimeEventMap> {
     this.presence = frame.presence ? this.sortedMembers() : undefined;
     this.presenceEvents.emit(this.presence ?? [], onError);
     this.joinedEvents.emit(this, onError);
-    if (rejoined) {
+    // A refused resume is followed by the server's own resync_required.
+    if (rejoined && !frame.resumed && !requestedResume) {
       this.resync.emit({room: this.name, reason: 'reconnect'}, onError);
     }
   }
@@ -973,7 +980,18 @@ export class RealtimeClient {
   private sendJoin(room: AnyRoom) {
     room.state = 'joining';
     const id = this.requestId('j');
-    if (!this.send({op: 'join', id, room: room.name})) return;
+    const resumeFrom = room.everJoined ? room.cursor : undefined;
+    room.resumeRequested = Boolean(resumeFrom);
+    if (
+      !this.send({
+        op: 'join',
+        id,
+        room: room.name,
+        ...(resumeFrom ? {resumeFrom} : {}),
+      })
+    ) {
+      return;
+    }
     this.request(id).catch((error: RealtimeRequestError) => {
       if (error.code === 'disconnected' || error.code === 'ended') return;
       if (error.retryable) {

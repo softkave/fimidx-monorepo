@@ -199,6 +199,12 @@ export const realtimeServerFrameSchema = z.discriminatedUnion("op", [
       epoch: realtimeEpochSchema,
       seq: realtimeSeqSchema,
       presence: z.array(realtimePresenceMemberSchema).optional(),
+      /**
+       * Set when the join carried `resumeFrom` and the server replayed every
+       * missed event, after this frame and in order. `seq` is then the room's
+       * position once the replay has been delivered.
+       */
+      resumed: z.boolean().optional(),
     })
     .strict(),
   z

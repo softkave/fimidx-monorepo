@@ -26,6 +26,8 @@ export const kRealtimeLimits = {
   maxPresenceStateBytes: 4 * 1024,
   /** `presence.set` frames per connection per second (burst of twice that). */
   presenceSetsPerSec: 5,
+  /** Live messages held while a join reads its watermark and replay. */
+  maxJoinBufferEnvelopes: 1_000,
   /** `history` requests per connection per second (burst of twice that). */
   historyReadsPerSec: 5,
   /** Members returned in a `joined` frame or presence read. */

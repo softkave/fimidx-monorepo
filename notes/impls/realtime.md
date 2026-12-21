@@ -297,6 +297,32 @@ grant are required (`history_unavailable` when the rule has none).
   use a single primary or Sentinel.
 - SDK: `room.history({before?, limit?})` resolves `{items, hasMore, gap}`.
 
+### Resume
+
+A rejoining socket sends `join {room, resumeFrom: {epoch, seq}}` and the server
+replays what it missed instead of forcing a snapshot reload.
+
+- Order: subscribe and buffer live messages, read the room watermark, read the
+  retained events after the cursor through the watermark, send `joined
+  {resumed: true}`, the replayed `message` frames in order, then drain the buffer
+  (skipping seq ≤ the watermark). The client sees each event once, in order.
+- Fallback: any failure sends the normal `joined` followed by
+  `resync_required {reason}`. Reasons: `epoch` (room history was reset),
+  `ahead` (cursor is past the room), `history_unavailable` (no history on the
+  rule or no `history` grant), `gap` (an event in the range was deleted,
+  trimmed or is missing), `expired` (past the rule's retention), `too_large`
+  (more than 1000 events or 4 MiB), `overflow` (more than
+  `joinBufferEnvelopes` live messages arrived during the join, default 1000).
+  Metrics: `realtime_resumes_total{result}` and
+  `realtime_join_buffer_overflows_total`.
+- SDK: a reconnect sends the room's cursor automatically. The cursor only moves
+  as events arrive, so a resumed join emits no `onResync`; a refused resume
+  emits the server's reason (a room without history now reports
+  `history_unavailable` rather than `reconnect`).
+- Replay is the room's stored events, so it includes the client's own earlier
+  publishes (identify them by `from`). Ephemeral events and exclusions are not
+  replayed.
+
 ### Sample app
 
 `fimidx-realtime/sample/` is a browser chat on the SDK: a token route built

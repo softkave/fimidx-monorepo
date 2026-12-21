@@ -38,7 +38,12 @@ import {
   releaseRealtimeConnectionSlot,
   renewRealtimeConnectionSlots,
 } from "fimidx-core/realtime/limits";
-import { historyFrame, readRealtimeHistory } from "fimidx-core/realtime/history";
+import {
+  historyFrame,
+  readRealtimeHistory,
+  readRealtimeReplay,
+  type RealtimeHistoryItem,
+} from "fimidx-core/realtime/history";
 import { RealtimeMembershipRegistry } from "fimidx-core/realtime/membership";
 import {
   presenceDiffFromEnvelope,
@@ -81,6 +86,8 @@ interface Membership {
   epoch: string;
   /** Envelopes received between subscribe and the watermark read. */
   buffer: RealtimeRoomEnvelope[] | null;
+  /** The buffer filled up and dropped envelopes; the member must resync. */
+  bufferOverflow?: boolean;
   /** Rule pattern, for per-rule publish buckets. */
   pattern: string;
   /** Set once the membership has left, so a late Redis join is undone. */
@@ -925,6 +932,7 @@ export class RealtimeNode {
     conn.rooms.set(frame.room, membership);
     let wm: { epoch: string; seq: string };
     let presence: RealtimePresenceMember[] | undefined;
+    let resume: { items: RealtimeHistoryItem[] } | { reason: string } | undefined;
     try {
       await this.addLocalMember(pid, frame.room, membership);
       await this.membership.join({
@@ -942,6 +950,18 @@ export class RealtimeNode {
       wm = await getRoomWatermark(this.ctx, pid, frame.room);
       if (membership.presence) {
         presence = await readRealtimePresence(this.ctx, pid, frame.room);
+      }
+
+      if (frame.resumeFrom) {
+        resume = await this.planResume({
+          projectId: pid,
+          room: frame.room,
+          rules,
+          grants: identity.claims.grants,
+          origin: conn.origin,
+          from: frame.resumeFrom,
+          watermark: wm,
+        });
       }
     } catch (error) {
       if (conn.rooms.get(frame.room) === membership) {
@@ -965,7 +985,28 @@ export class RealtimeNode {
       epoch: wm.epoch,
       seq: wm.seq,
       ...(presence ? { presence } : {}),
+      ...(resume && "items" in resume ? { resumed: true } : {}),
     });
+    if (resume) {
+      this.metrics.inc("realtime_resumes_total", {
+        result: "items" in resume ? "replayed" : resume.reason,
+      });
+      if ("items" in resume) {
+        for (const item of resume.items) {
+          this.send(conn, {
+            op: "message",
+            room: frame.room,
+            event: item.event,
+            data: item.data,
+            seq: item.seq,
+            from: item.from,
+          });
+        }
+      } else {
+        this.send(conn, { op: "resync_required", room: frame.room, reason: resume.reason });
+      }
+    }
+
     const buffered = membership.buffer ?? [];
     membership.buffer = null;
     const watermark = BigInt(wm.seq);
@@ -977,7 +1018,48 @@ export class RealtimeNode {
       this.deliver(membership, envelope);
     }
 
+    if (membership.bufferOverflow) {
+      membership.bufferOverflow = false;
+      this.metrics.inc("realtime_join_buffer_overflows_total");
+      this.send(conn, { op: "resync_required", room: frame.room, reason: "overflow" });
+    }
+
     this.metrics.inc("realtime_joins_total");
+  }
+
+  /**
+   * Decides whether a join can resume from the client's cursor: the epoch must
+   * match, the cursor must not be ahead of the room, the token and rule must
+   * allow history, and every event after the cursor must still be retained.
+   */
+  private async planResume(params: {
+    projectId: string;
+    room: string;
+    rules: Awaited<ReturnType<RealtimePolicyCache["getRules"]>>;
+    grants: IRealtimeTokenClaims["grants"];
+    origin: string | null;
+    from: { epoch: string; seq: string };
+    watermark: { epoch: string; seq: string };
+  }): Promise<{ items: RealtimeHistoryItem[] } | { reason: string }> {
+    const { from, watermark } = params;
+    if (from.epoch !== watermark.epoch) return { reason: "epoch" };
+    if (BigInt(from.seq) > BigInt(watermark.seq)) return { reason: "ahead" };
+    const decision = authorizeRoomOp({
+      rules: params.rules,
+      grants: params.grants,
+      room: params.room,
+      op: "history",
+      origin: params.origin,
+    });
+    if (!decision.ok || !decision.rule.history) return { reason: "history_unavailable" };
+    const replay = await readRealtimeReplay(this.ctx, {
+      projectId: params.projectId,
+      room: params.room,
+      afterSeq: from.seq,
+      throughSeq: watermark.seq,
+      retentionMs: decision.rule.history.retentionSec * 1000,
+    });
+    return replay.ok ? { items: replay.items } : { reason: replay.reason };
   }
 
   private leave(conn: Connection, room: string, id?: string, code?: number, reason?: string) {
@@ -1320,7 +1402,7 @@ export class RealtimeNode {
       if (diff) {
         if (!member.presence) continue;
         if (member.buffer) {
-          member.buffer.push(envelope);
+          this.bufferEnvelope(member, envelope);
           continue;
         }
 
@@ -1330,7 +1412,7 @@ export class RealtimeNode {
       }
 
       if (member.buffer) {
-        member.buffer.push(envelope);
+        this.bufferEnvelope(member, envelope);
         continue;
       }
 
@@ -1353,6 +1435,15 @@ export class RealtimeNode {
         this.sendRaw(member.conn, messageJson);
       }
     }
+  }
+
+  private bufferEnvelope(member: Membership, envelope: RealtimeRoomEnvelope) {
+    if (member.buffer!.length >= this.config.joinBufferEnvelopes) {
+      member.bufferOverflow = true;
+      return;
+    }
+
+    member.buffer!.push(envelope);
   }
 
   private deliver(member: Membership & { conn: Connection }, envelope: RealtimeRoomEnvelope) {

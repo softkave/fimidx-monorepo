@@ -139,7 +139,8 @@ describe("realtime client SDK", () => {
     target = b.url;
     await a.node.drain();
     await until(() => resyncs.length === 1);
-    expect(resyncs).toEqual(["reconnect"]);
+    // The room keeps no history, so the server can't resume the cursor.
+    expect(resyncs).toEqual(["history_unavailable"]);
     expect(seen).toEqual(["reconnecting", "open"]);
     expect(sub.connectionId).not.toBe(firstConnection);
 

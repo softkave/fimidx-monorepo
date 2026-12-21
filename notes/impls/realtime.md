@@ -74,6 +74,14 @@ Every write takes the per-project policy lock and publishes
 30 seconds even if they miss it). Key rotation: add the new key (up to 10 may
 be active), switch signers to it, disable the old one, then delete it.
 
+All of these are defined in `fimidx-mfdoc/src/realtime` and generated into
+`fimidx-js` (`FimidxEndpoints.realtime`) with `pnpm gen:public:js-sdk` in
+`fimidx-mfdoc`. `realtimeSdk.integration.test.ts` in ixtb drives the generated
+SDK through the real route handlers over HTTP. `npm run verify:pack` in
+`fimidx-js` (needs network) installs the packed tarball into a scratch app and
+checks Node imports, an esbuild browser bundle (and that
+`fimidx/realtime/server` can't be bundled for browsers) and `nodenext` types.
+
 Server actions (all POST, helpers in
 `fimidx-core/src/serverHelpers/realtime/realtimeActions.ts`):
 

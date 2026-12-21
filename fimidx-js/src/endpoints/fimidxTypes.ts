@@ -108,6 +108,188 @@ export type Callback = {
 export type AddCallbackResult = {
   callback: Callback;
 };
+export type AddRealtimeKeyArgs = {
+  /**
+   * The project ID
+   */
+  projectId: string;
+  name: string;
+  /**
+   * Raw Ed25519 public key, base64url (JWK `x`).
+   */
+  publicKey: string;
+  /**
+   * Defaults to `fimidx:project:<projectId>`.
+   */
+  issuer?: string;
+  /**
+   * Origins like https://app.example.com (no path).
+   */
+  allowedOrigins?: Array<string>;
+  allowNoOrigin?: boolean;
+};
+export type RealtimeKeyStatus = 'active' | 'disabled';
+/**
+ * A public key that verifies realtime tokens for a project.
+ */
+export type RealtimeKey = {
+  id: string;
+  /**
+   * The project ID
+   */
+  projectId: string;
+  groupId: string;
+  /**
+   * Key ID to put in the token header.
+   */
+  kid: string;
+  name: string;
+  /**
+   * Raw Ed25519 public key, base64url (JWK `x`).
+   */
+  publicKey: string;
+  /**
+   * Expected `iss` claim for tokens signed with this key.
+   */
+  issuer: string;
+  status: RealtimeKeyStatus;
+  /**
+   * Browser origins allowed to connect.
+   */
+  allowedOrigins: Array<string>;
+  /**
+   * Allow clients that send no Origin header.
+   */
+  allowNoOrigin: boolean;
+  /**
+   * The ISO 8601 date string
+   */
+  createdAt: string;
+  /**
+   * The ISO 8601 date string
+   */
+  updatedAt: string;
+  createdBy: string;
+  createdByType: string;
+  updatedBy: string;
+  updatedByType: string;
+};
+export type RealtimeKeyResult = {
+  /**
+   * A public key that verifies realtime tokens for a project.
+   */
+  key: RealtimeKey;
+};
+export type RealtimeHistorySettings = {
+  /**
+   * 1 to 10,000 messages.
+   */
+  maxLength: number;
+  /**
+   * 60 seconds to 7 days.
+   */
+  retentionSec: number;
+};
+export type RealtimeWebhookEvent =
+  | 'room.occupied'
+  | 'room.vacated'
+  | 'member.joined'
+  | 'member.left'
+  | 'client.event';
+export type RealtimeYjsMode = 'none' | 'relay' | 'authority';
+export type AddRealtimeRuleArgs = {
+  /**
+   * The project ID
+   */
+  projectId: string;
+  /**
+   * Room pattern: `*` matches one segment, a trailing `**` the rest.
+   */
+  pattern: string;
+  /**
+   * Clients with a publish grant may publish (default false).
+   */
+  clientPublish?: boolean;
+  /**
+   * Track presence (default false).
+   */
+  presence?: boolean;
+  history?: RealtimeHistorySettings | null;
+  maxMembers?: number | null;
+  /**
+   * Largest message payload (default 65536).
+   */
+  maxPayloadBytes?: number;
+  /**
+   * Client publishes per second per connection (default 20).
+   */
+  publishRatePerSec?: number;
+  webhookEvents?: Array<RealtimeWebhookEvent>;
+  allowedOrigins?: Array<string> | null;
+  yjsMode?: RealtimeYjsMode;
+  /**
+   * No presence or per-member events, for huge rooms.
+   */
+  broadcastOnly?: boolean;
+};
+/**
+ * Settings for rooms matching a pattern.
+ */
+export type RealtimeRule = {
+  id: string;
+  /**
+   * The project ID
+   */
+  projectId: string;
+  groupId: string;
+  /**
+   * Room pattern: `*` matches one segment, a trailing `**` the rest.
+   */
+  pattern: string;
+  /**
+   * Clients with a publish grant may publish (default false).
+   */
+  clientPublish: boolean;
+  /**
+   * Track presence (default false).
+   */
+  presence: boolean;
+  history: RealtimeHistorySettings | null;
+  maxMembers: number | null;
+  /**
+   * Largest message payload (default 65536).
+   */
+  maxPayloadBytes: number;
+  /**
+   * Client publishes per second per connection (default 20).
+   */
+  publishRatePerSec: number;
+  webhookEvents: Array<RealtimeWebhookEvent>;
+  allowedOrigins: Array<string> | null;
+  yjsMode: RealtimeYjsMode;
+  /**
+   * No presence or per-member events, for huge rooms.
+   */
+  broadcastOnly: boolean;
+  /**
+   * The ISO 8601 date string
+   */
+  createdAt: string;
+  /**
+   * The ISO 8601 date string
+   */
+  updatedAt: string;
+  createdBy: string;
+  createdByType: string;
+  updatedBy: string;
+  updatedByType: string;
+};
+export type RealtimeRuleResult = {
+  /**
+   * Settings for rooms matching a pattern.
+   */
+  rule: RealtimeRule;
+};
 export type StringMetaQuery = {
   eq?: string;
   neq?: string;
@@ -243,6 +425,20 @@ export type DeleteCallbacksArgs = {
   query: CallbacksQuery;
   deleteMany?: boolean;
 };
+export type DeleteRealtimeKeyArgs = {
+  /**
+   * The project ID
+   */
+  projectId: string;
+  keyId: string;
+};
+export type DeleteRealtimeRuleArgs = {
+  /**
+   * The project ID
+   */
+  projectId: string;
+  ruleId: string;
+};
 export type ObjectSort = {
   field: string;
   direction: 'asc' | 'desc';
@@ -287,6 +483,59 @@ export type GetCallbacksResult = {
   limit: number;
   hasMore: boolean;
 };
+export type GetRealtimeKeysArgs = {
+  /**
+   * The project ID
+   */
+  projectId: string;
+};
+export type GetRealtimeKeysResult = {
+  /**
+   * [Array] A public key that verifies realtime tokens for a project.
+   */
+  keys: Array<RealtimeKey>;
+};
+export type GetRealtimeRoomsArgs = {
+  /**
+   * The project ID
+   */
+  projectId: string;
+  /**
+   * Room pattern: `*` matches one segment, a trailing `**` the rest.
+   */
+  pattern?: string;
+  /**
+   * From the previous page.
+   */
+  cursor?: string;
+  /**
+   * 1 to 500, default 100.
+   */
+  limit?: number;
+};
+export type RealtimeActiveRoom = {
+  /**
+   * Room name, e.g. `doc:123`. Matches `^[\w:.\-]{1,200}$`; `$` is reserved.
+   */
+  room: string;
+  connections: number;
+};
+export type GetRealtimeRoomsResult = {
+  rooms: Array<RealtimeActiveRoom>;
+  cursor: string | null;
+};
+export type GetRealtimeRulesArgs = {
+  /**
+   * The project ID
+   */
+  projectId: string;
+};
+export type GetRealtimeRulesResult = {
+  /**
+   * [Array] Settings for rooms matching a pattern.
+   */
+  rules: Array<RealtimeRule>;
+};
 /**
  * Arguments for getting a source map upload token.
  */
@@ -328,6 +577,37 @@ export type IngestLogsArgs = {
   projectId: string;
   logs: Array<InputLogRecord>;
 };
+export type KickRealtimeArgs = {
+  /**
+   * The project ID
+   */
+  projectId: string;
+  /**
+   * Room name, e.g. `doc:123`. Matches `^[\w:.\-]{1,200}$`; `$` is reserved.
+   */
+  room?: string;
+  /**
+   * Room pattern: `*` matches one segment, a trailing `**` the rest.
+   */
+  roomPattern?: string;
+  /**
+   * Token subject.
+   */
+  sub?: string;
+  connectionId?: string;
+  /**
+   * Token ID.
+   */
+  jti?: string;
+  /**
+   * App close code, 4500 to 4999 (default 4500).
+   */
+  code?: number;
+  /**
+   * Up to 120 characters (default "kicked").
+   */
+  reason?: string;
+};
 /**
  * Arguments for notifying source map upload complete
  */
@@ -348,6 +628,84 @@ export type NotifySourceMapUploadCompleteArgs = {
    * Whether the uploaded file is a zip
    */
   isZip: boolean;
+};
+/**
+ * Set exactly one of `room` or `toUsers`.
+ */
+export type RealtimeServerMessage = {
+  /**
+   * Room name, e.g. `doc:123`. Matches `^[\w:.\-]{1,200}$`; `$` is reserved.
+   */
+  room?: string;
+  /**
+   * Deliver to each `user:<sub>` room instead (max 100).
+   */
+  toUsers?: Array<string>;
+  /**
+   * Event name, [A-Za-z0-9_.:-]. `server.` and `fimidx.` are allowed here.
+   */
+  event: string;
+  data?: unknown;
+  /**
+   * Stable ID; retries return the first result.
+   */
+  id?: string;
+  /**
+   * This connection gets a `cursor` instead of the message.
+   */
+  excludeConnectionId?: string;
+  /**
+   * Not sequenced or stored.
+   */
+  ephemeral?: boolean;
+};
+export type PublishRealtimeArgs = {
+  /**
+   * The project ID
+   */
+  projectId: string;
+  /**
+   * [Array] Set exactly one of `room` or `toUsers`.
+   */
+  messages: Array<RealtimeServerMessage>;
+};
+export type RealtimePublishStatus =
+  'published' | 'duplicate' | 'ephemeral' | 'error';
+export type RealtimePublishError = {
+  code: string;
+  message: string;
+  retryable: boolean;
+};
+/**
+ * `published`/`duplicate` carry `epoch` and `seq`; `error` carries `error`.
+ */
+export type RealtimePublishResult = {
+  /**
+   * Room name, e.g. `doc:123`. Matches `^[\w:.\-]{1,200}$`; `$` is reserved.
+   */
+  room: string;
+  status: RealtimePublishStatus;
+  epoch?: string;
+  seq?: string;
+  error?: RealtimePublishError;
+};
+export type PublishRealtimeResult = {
+  /**
+   * One per target room, in request order.
+   */
+  results: Array<RealtimePublishResult>;
+};
+export type RevokeRealtimeArgs = {
+  /**
+   * The project ID
+   */
+  projectId: string;
+  jti?: string;
+  sub?: string;
+  /**
+   * Room pattern: `*` matches one segment, a trailing `**` the rest.
+   */
+  roomPattern?: string;
 };
 export type UpdateCallbackFields = {
   name?: string;
@@ -375,4 +733,60 @@ export type UpdateCallbacksArgs = {
 export type UpdateCallbacksResult = {
   success: boolean;
   callback?: Callback;
+};
+export type UpdateRealtimeKeyFields = {
+  name?: string;
+  status?: RealtimeKeyStatus;
+  /**
+   * Origins like https://app.example.com (no path).
+   */
+  allowedOrigins?: Array<string>;
+  allowNoOrigin?: boolean;
+};
+export type UpdateRealtimeKeyArgs = {
+  /**
+   * The project ID
+   */
+  projectId: string;
+  keyId: string;
+  update: UpdateRealtimeKeyFields;
+};
+export type UpdateRealtimeRuleFields = {
+  /**
+   * Room pattern: `*` matches one segment, a trailing `**` the rest.
+   */
+  pattern?: string;
+  /**
+   * Clients with a publish grant may publish (default false).
+   */
+  clientPublish?: boolean;
+  /**
+   * Track presence (default false).
+   */
+  presence?: boolean;
+  history?: RealtimeHistorySettings | null;
+  maxMembers?: number | null;
+  /**
+   * Largest message payload (default 65536).
+   */
+  maxPayloadBytes?: number;
+  /**
+   * Client publishes per second per connection (default 20).
+   */
+  publishRatePerSec?: number;
+  webhookEvents?: Array<RealtimeWebhookEvent>;
+  allowedOrigins?: Array<string> | null;
+  yjsMode?: RealtimeYjsMode;
+  /**
+   * No presence or per-member events, for huge rooms.
+   */
+  broadcastOnly?: boolean;
+};
+export type UpdateRealtimeRuleArgs = {
+  /**
+   * The project ID
+   */
+  projectId: string;
+  ruleId: string;
+  update: UpdateRealtimeRuleFields;
 };

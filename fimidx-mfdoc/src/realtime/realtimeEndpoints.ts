@@ -1,0 +1,399 @@
+import {
+  mfdocConstruct,
+  type MfdocHttpEndpointDefinitionTypePrimitive,
+  MfdocHttpEndpointMethod,
+} from 'mfdoc';
+import type {AnyObject} from 'softkave-js-utils';
+import {kTags} from '../tags.js';
+import {
+  boolean,
+  kRealtimeKey,
+  kRealtimeKeyStatus,
+  kRealtimeProjectId,
+  kRealtimeRoom,
+  kRealtimeRoomPattern,
+  kRealtimeRule,
+  kRealtimeRuleSettingsInput,
+  number,
+  string,
+  stringArray,
+} from './realtimeTypes.js';
+
+const field = mfdocConstruct.constructObjectField;
+const object = (params: Parameters<typeof mfdocConstruct.constructObject>[0]) =>
+  mfdocConstruct.constructObject<AnyObject>(params as never);
+const projectIdField = field({required: true, data: kRealtimeProjectId});
+
+function endpoint(params: {
+  name: string;
+  description: string;
+  path: string;
+  method?: MfdocHttpEndpointMethod;
+  requestBody: ReturnType<typeof object>;
+  responseBody?: ReturnType<typeof object>;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+}): MfdocHttpEndpointDefinitionTypePrimitive<
+  any,
+  any,
+  any,
+  any,
+  any,
+  any,
+  any
+> {
+  return mfdocConstruct.constructHttpEndpointDefinition({
+    method: params.method ?? MfdocHttpEndpointMethod.Post,
+    name: `fimidx/realtime/${params.name}`,
+    description: params.description,
+    tags: [kTags.public],
+    path: params.path,
+    requestBody: params.requestBody,
+    responseBody: params.responseBody,
+  });
+}
+
+const keyResult = object({
+  name: 'RealtimeKeyResult',
+  fields: {key: field({required: true, data: kRealtimeKey})},
+});
+const ruleResult = object({
+  name: 'RealtimeRuleResult',
+  fields: {rule: field({required: true, data: kRealtimeRule})},
+});
+const origins = field({
+  required: false,
+  data: stringArray('Origins like https://app.example.com (no path).'),
+});
+
+export const addRealtimeKeySchema = endpoint({
+  name: 'addRealtimeKey',
+  description:
+    'Register a public key for verifying realtime tokens. Requires `realtime:configure`.',
+  path: '/realtime/keys',
+  requestBody: object({
+    name: 'AddRealtimeKeyArgs',
+    fields: {
+      projectId: projectIdField,
+      name: field({required: true, data: string()}),
+      publicKey: field({
+        required: true,
+        data: string('Raw Ed25519 public key, base64url (JWK `x`).'),
+      }),
+      issuer: field({
+        required: false,
+        data: string('Defaults to `fimidx:project:<projectId>`.'),
+      }),
+      allowedOrigins: origins,
+      allowNoOrigin: field({required: false, data: boolean()}),
+    },
+  }),
+  responseBody: keyResult,
+});
+
+export const getRealtimeKeysSchema = endpoint({
+  name: 'getRealtimeKeys',
+  description: "List a project's realtime keys. Requires `realtime:configure`.",
+  path: '/realtime/keys/fetch',
+  requestBody: object({
+    name: 'GetRealtimeKeysArgs',
+    fields: {projectId: projectIdField},
+  }),
+  responseBody: object({
+    name: 'GetRealtimeKeysResult',
+    fields: {
+      keys: field({
+        required: true,
+        data: mfdocConstruct.constructArray({type: kRealtimeKey}),
+      }),
+    },
+  }),
+});
+
+export const updateRealtimeKeySchema = endpoint({
+  name: 'updateRealtimeKey',
+  description:
+    'Rename, disable or change origins for a key. Requires `realtime:configure`.',
+  path: '/realtime/keys/update',
+  requestBody: object({
+    name: 'UpdateRealtimeKeyArgs',
+    fields: {
+      projectId: projectIdField,
+      keyId: field({required: true, data: string()}),
+      update: field({
+        required: true,
+        data: object({
+          name: 'UpdateRealtimeKeyFields',
+          fields: {
+            name: field({required: false, data: string()}),
+            status: field({required: false, data: kRealtimeKeyStatus}),
+            allowedOrigins: origins,
+            allowNoOrigin: field({required: false, data: boolean()}),
+          },
+        }),
+      }),
+    },
+  }),
+  responseBody: keyResult,
+});
+
+export const deleteRealtimeKeySchema = endpoint({
+  name: 'deleteRealtimeKey',
+  description: 'Delete a key. Requires `realtime:configure`.',
+  path: '/realtime/keys',
+  method: MfdocHttpEndpointMethod.Delete,
+  requestBody: object({
+    name: 'DeleteRealtimeKeyArgs',
+    fields: {
+      projectId: projectIdField,
+      keyId: field({required: true, data: string()}),
+    },
+  }),
+});
+
+export const addRealtimeRuleSchema = endpoint({
+  name: 'addRealtimeRule',
+  description:
+    'Add settings for rooms matching a pattern. Requires `realtime:configure`.',
+  path: '/realtime/rules',
+  requestBody: object({
+    name: 'AddRealtimeRuleArgs',
+    fields: {
+      projectId: projectIdField,
+      pattern: field({required: true, data: kRealtimeRoomPattern}),
+      ...kRealtimeRuleSettingsInput,
+    },
+  }),
+  responseBody: ruleResult,
+});
+
+export const getRealtimeRulesSchema = endpoint({
+  name: 'getRealtimeRules',
+  description: "List a project's room rules. Requires `realtime:configure`.",
+  path: '/realtime/rules/fetch',
+  requestBody: object({
+    name: 'GetRealtimeRulesArgs',
+    fields: {projectId: projectIdField},
+  }),
+  responseBody: object({
+    name: 'GetRealtimeRulesResult',
+    fields: {
+      rules: field({
+        required: true,
+        data: mfdocConstruct.constructArray({type: kRealtimeRule}),
+      }),
+    },
+  }),
+});
+
+export const updateRealtimeRuleSchema = endpoint({
+  name: 'updateRealtimeRule',
+  description: 'Update a room rule. Requires `realtime:configure`.',
+  path: '/realtime/rules/update',
+  requestBody: object({
+    name: 'UpdateRealtimeRuleArgs',
+    fields: {
+      projectId: projectIdField,
+      ruleId: field({required: true, data: string()}),
+      update: field({
+        required: true,
+        data: object({
+          name: 'UpdateRealtimeRuleFields',
+          fields: {
+            pattern: field({required: false, data: kRealtimeRoomPattern}),
+            ...kRealtimeRuleSettingsInput,
+          },
+        }),
+      }),
+    },
+  }),
+  responseBody: ruleResult,
+});
+
+export const deleteRealtimeRuleSchema = endpoint({
+  name: 'deleteRealtimeRule',
+  description: 'Delete a room rule. Requires `realtime:configure`.',
+  path: '/realtime/rules',
+  method: MfdocHttpEndpointMethod.Delete,
+  requestBody: object({
+    name: 'DeleteRealtimeRuleArgs',
+    fields: {
+      projectId: projectIdField,
+      ruleId: field({required: true, data: string()}),
+    },
+  }),
+});
+
+const serverMessage = object({
+  name: 'RealtimeServerMessage',
+  description: 'Set exactly one of `room` or `toUsers`.',
+  fields: {
+    room: field({required: false, data: kRealtimeRoom}),
+    toUsers: field({
+      required: false,
+      data: stringArray('Deliver to each `user:<sub>` room instead (max 100).'),
+    }),
+    event: field({
+      required: true,
+      data: string(
+        'Event name, [A-Za-z0-9_.:-]. `server.` and `fimidx.` are allowed here.',
+      ),
+    }),
+    data: field({
+      required: false,
+      data: mfdocConstruct.constructBase({}),
+    }),
+    id: field({
+      required: false,
+      data: string('Stable ID; retries return the first result.'),
+    }),
+    excludeConnectionId: field({
+      required: false,
+      data: string('This connection gets a `cursor` instead of the message.'),
+    }),
+    ephemeral: field({
+      required: false,
+      data: boolean('Not sequenced or stored.'),
+    }),
+  },
+});
+
+const publishError = object({
+  name: 'RealtimePublishError',
+  fields: {
+    code: field({required: true, data: string()}),
+    message: field({required: true, data: string()}),
+    retryable: field({required: true, data: boolean()}),
+  },
+});
+
+const publishResult = object({
+  name: 'RealtimePublishResult',
+  description:
+    '`published`/`duplicate` carry `epoch` and `seq`; `error` carries `error`.',
+  fields: {
+    room: field({required: true, data: kRealtimeRoom}),
+    status: field({
+      required: true,
+      data: mfdocConstruct.constructString({
+        valid: ['published', 'duplicate', 'ephemeral', 'error'],
+        enumName: 'RealtimePublishStatus',
+      }),
+    }),
+    epoch: field({required: false, data: string()}),
+    seq: field({required: false, data: string()}),
+    error: field({required: false, data: publishError}),
+  },
+});
+
+export const publishRealtimeSchema = endpoint({
+  name: 'publish',
+  description:
+    'Publish up to 100 messages from your backend. Rooms need a matching rule. Requires `realtime:publish`.',
+  path: '/realtime/publish',
+  requestBody: object({
+    name: 'PublishRealtimeArgs',
+    fields: {
+      projectId: projectIdField,
+      messages: field({
+        required: true,
+        data: mfdocConstruct.constructArray({type: serverMessage}),
+      }),
+    },
+  }),
+  responseBody: object({
+    name: 'PublishRealtimeResult',
+    fields: {
+      results: field({
+        required: true,
+        data: mfdocConstruct.constructArray({
+          type: publishResult,
+          description: 'One per target room, in request order.',
+        }),
+      }),
+    },
+  }),
+});
+
+export const getRealtimeRoomsSchema = endpoint({
+  name: 'getRooms',
+  description:
+    'List rooms with connected members and their counts. Requires `realtime:read`.',
+  path: '/realtime/rooms/fetch',
+  requestBody: object({
+    name: 'GetRealtimeRoomsArgs',
+    fields: {
+      projectId: projectIdField,
+      pattern: field({required: false, data: kRealtimeRoomPattern}),
+      cursor: field({
+        required: false,
+        data: string('From the previous page.'),
+      }),
+      limit: field({required: false, data: number('1 to 500, default 100.')}),
+    },
+  }),
+  responseBody: object({
+    name: 'GetRealtimeRoomsResult',
+    fields: {
+      rooms: field({
+        required: true,
+        data: mfdocConstruct.constructArray({
+          type: object({
+            name: 'RealtimeActiveRoom',
+            fields: {
+              room: field({required: true, data: kRealtimeRoom}),
+              connections: field({required: true, data: number()}),
+            },
+          }),
+        }),
+      }),
+      cursor: field({
+        required: true,
+        data: mfdocConstruct.constructOrCombination({
+          types: [string(), mfdocConstruct.constructNull({})],
+        }),
+      }),
+    },
+  }),
+});
+
+export const kickRealtimeSchema = endpoint({
+  name: 'kick',
+  description:
+    'Disconnect current connections matching every filter (at least one). With `room` or `roomPattern` they only leave those rooms. Does not stop reconnects; use `revoke` for that. Requires `realtime:kick`.',
+  path: '/realtime/kick',
+  requestBody: object({
+    name: 'KickRealtimeArgs',
+    fields: {
+      projectId: projectIdField,
+      room: field({required: false, data: kRealtimeRoom}),
+      roomPattern: field({required: false, data: kRealtimeRoomPattern}),
+      sub: field({required: false, data: string('Token subject.')}),
+      connectionId: field({required: false, data: string()}),
+      jti: field({required: false, data: string('Token ID.')}),
+      code: field({
+        required: false,
+        data: number('App close code, 4500 to 4999 (default 4500).'),
+      }),
+      reason: field({
+        required: false,
+        data: string('Up to 120 characters (default "kicked").'),
+      }),
+    },
+  }),
+});
+
+export const revokeRealtimeSchema = endpoint({
+  name: 'revoke',
+  description:
+    'Deny a token (`jti`) or every current token of a user (`sub`), optionally only for matching rooms, and disconnect them. Requires `realtime:kick`.',
+  path: '/realtime/revoke',
+  requestBody: object({
+    name: 'RevokeRealtimeArgs',
+    fields: {
+      projectId: projectIdField,
+      jti: field({required: false, data: string()}),
+      sub: field({required: false, data: string()}),
+      roomPattern: field({required: false, data: kRealtimeRoomPattern}),
+    },
+  }),
+});

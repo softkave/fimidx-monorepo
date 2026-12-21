@@ -84,7 +84,8 @@
     "publish:npm": "npm run compile && npm publish",
     "publish:yalc": "npm run compile && yalc publish",
     "publish:pnpm": "npm run compile && pnpm link",
-    "show:packlist": "npm run compile && npm pack --dry-run"
+    "show:packlist": "npm run compile && npm pack --dry-run",
+    "verify:pack": "npm run compile && node scripts/verify-pack.mjs"
   },
   "engines": {
     "node": ">=13"

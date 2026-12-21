@@ -254,6 +254,55 @@ Connection behavior:
 In Node before 22, pass a WebSocket implementation: `WebSocket: (await
 import('ws')).default`.
 
+## Realtime from your server
+
+Use a client token with the `realtime:*` permissions you need. Each room
+still needs a matching rule.
+
+```ts
+import {FimidxEndpoints} from 'fimidx';
+
+const fimidx = new FimidxEndpoints({
+  authToken: process.env.FIMIDX_CLIENT_TOKEN,
+});
+
+// realtime:publish. One result per room; `toUsers` targets `user:<sub>` rooms.
+const {results} = await fimidx.realtime.publish({
+  projectId,
+  messages: [
+    {
+      room: `post:${postId}`,
+      event: 'server.saved',
+      data: {revision},
+      id: saveId,
+    },
+    {toUsers: [authorId], event: 'server.notify', data: {postId}},
+  ],
+});
+
+// realtime:read
+const {rooms, cursor} = await fimidx.realtime.getRooms({
+  projectId,
+  pattern: 'post:*',
+});
+
+// realtime:kick. Kick drops current connections; revoke also blocks the token.
+await fimidx.realtime.kick({
+  projectId,
+  sub: userId,
+  room: `post:${postId}`,
+  code: 4501,
+});
+await fimidx.realtime.revoke({projectId, sub: userId, roomPattern: 'post:*'});
+```
+
+Keys and rules (`realtime:configure`) are managed with `addRealtimeKey`,
+`getRealtimeKeys`, `updateRealtimeKey`, `deleteRealtimeKey` and the matching
+`*RealtimeRule` methods.
+
+Run `npm run verify:pack` before publishing; it installs the packed tarball
+into a scratch app and checks the Node, browser and TypeScript entry points.
+
 ## CLI
 
 The package ships a `fimidx` binary.

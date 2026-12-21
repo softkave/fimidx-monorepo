@@ -4,6 +4,7 @@ packages:
   - fimidx-log-files-consumer
   - fimidx-mfdoc
   - fimidx-node-server
+  - fimidx-realtime
   - fimidx-winston-transport
   - ixtb-nextjs
   - symbolication-sample-app

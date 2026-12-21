@@ -240,6 +240,45 @@ export async function publishToRoom(
   }
 }
 
+const kWatermarkScript = `
+if redis.call("TYPE", KEYS[1])["ok"] ~= "hash" and redis.call("EXISTS", KEYS[1]) == 1 then
+  return {"wrongtype"}
+end
+local epoch = redis.call("HGET", KEYS[1], "epoch")
+if not epoch then
+  epoch = ARGV[1]
+  redis.call("HSET", KEYS[1], "epoch", epoch, "seq", "0")
+  redis.call("DEL", KEYS[2], KEYS[3])
+end
+redis.call("PEXPIRE", KEYS[1], tonumber(ARGV[2]))
+return {epoch, redis.call("HGET", KEYS[1], "seq")}`;
+
+/**
+ * The room's current epoch and last sequence, creating the epoch if the room
+ * has none. Joiners must subscribe before reading this so nothing published
+ * after the watermark is missed.
+ */
+export async function getRoomWatermark(
+  ctx: { redis: Redis; keys: RealtimeRedisKeys },
+  projectId: string,
+  room: string
+): Promise<{ epoch: string; seq: string }> {
+  const reply = (await ctx.redis.eval(
+    kWatermarkScript,
+    3,
+    ctx.keys.roomMeta(projectId, room),
+    ctx.keys.roomHistory(projectId, room),
+    ctx.keys.roomHistoryTimes(projectId, room),
+    makeRealtimeEpoch(),
+    String(kRoomMetaIdleTtlMs)
+  )) as string[];
+  if (reply[0] === "wrongtype") {
+    throw new Error("Realtime room key has the wrong type: meta");
+  }
+
+  return { epoch: reply[0], seq: reply[1] };
+}
+
 /** A message as published on a room channel. */
 export interface RealtimeRoomEnvelope {
   /** Absent for ephemeral messages. */

@@ -7,7 +7,7 @@ import {
   getFimidaraEndpoints,
   getFimidaraRootname,
   getFimidaraSourceMapsFolderpath,
-} from "../serverHelpers/index.js";
+} from "../serverHelpers/fimidara/fimidaraClient.js";
 import {
   assertRunOwnedMongoDb,
   assertRunOwnedRedisPrefix,

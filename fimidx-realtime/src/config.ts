@@ -1,0 +1,76 @@
+import { randomUUID } from "node:crypto";
+import { kRealtimeLimits } from "fimidx-core/definitions/realtime";
+import { z } from "zod";
+
+const intFromEnv = (fallback: number) =>
+  z.coerce.number().int().positive().default(fallback);
+
+const envSchema = z.object({
+  REALTIME_HOST: z.string().default("0.0.0.0"),
+  REALTIME_PORT: z.coerce.number().int().min(0).max(65535).default(4141),
+  REALTIME_ADMIN_PORT: z.coerce.number().int().min(0).max(65535).default(4142),
+  /** Trust the first X-Forwarded-For hop (only behind our load balancer). */
+  REALTIME_TRUST_PROXY: z
+    .enum(["true", "false"])
+    .default("false")
+    .transform((v) => v === "true"),
+  REALTIME_MAX_UNAUTHENTICATED_PER_NODE: intFromEnv(2_000),
+  REALTIME_MAX_UNAUTHENTICATED_PER_IP: intFromEnv(20),
+  /** Upgrades allowed per IP per 10 seconds on this node. */
+  REALTIME_UPGRADES_PER_IP_PER_10S: intFromEnv(60),
+  REALTIME_MAX_CONNECTIONS_PER_NODE: intFromEnv(50_000),
+  REALTIME_MAX_CONNECTIONS_PER_USER: intFromEnv(50),
+  REALTIME_MAX_CONNECTIONS_PER_PROJECT: intFromEnv(10_000),
+  REALTIME_PROJECT_MESSAGES_PER_SEC: intFromEnv(2_000),
+  REALTIME_USER_MESSAGES_PER_SEC: intFromEnv(100),
+  REALTIME_CONNECTION_BYTES_PER_SEC: intFromEnv(1024 * 1024),
+  REALTIME_MAX_BACKPRESSURE_BYTES: intFromEnv(1024 * 1024),
+  REALTIME_IDLE_TIMEOUT_SEC: z.coerce
+    .number()
+    .int()
+    .refine((v) => v >= 8 && v % 4 === 0, "Must be >= 8 and divisible by 4")
+    .default(32),
+  REALTIME_DRAIN_BATCH_SIZE: intFromEnv(500),
+  REALTIME_DRAIN_BATCH_INTERVAL_MS: intFromEnv(200),
+});
+
+export type RealtimeNodeConfig = ReturnType<typeof getRealtimeNodeConfig>;
+
+/**
+ * Socket node settings. Needs only Mongo (keys and rules), Redis and these
+ * values; no web-app secrets.
+ */
+export function getRealtimeNodeConfig(
+  env: NodeJS.ProcessEnv = process.env,
+  overrides: Partial<{
+    nodeId: string;
+  }> = {}
+) {
+  const parsed = envSchema.parse(env);
+  return {
+    /** Unique per process start; used for leases and membership fencing. */
+    nodeId: overrides.nodeId ?? `n_${randomUUID()}`,
+    host: parsed.REALTIME_HOST,
+    port: parsed.REALTIME_PORT,
+    adminPort: parsed.REALTIME_ADMIN_PORT,
+    trustProxy: parsed.REALTIME_TRUST_PROXY,
+    idleTimeoutSec: parsed.REALTIME_IDLE_TIMEOUT_SEC,
+    maxBackpressureBytes: parsed.REALTIME_MAX_BACKPRESSURE_BYTES,
+    authTimeoutMs: kRealtimeLimits.authTimeoutMs as number,
+    limits: {
+      maxUnauthenticatedPerNode: parsed.REALTIME_MAX_UNAUTHENTICATED_PER_NODE,
+      maxUnauthenticatedPerIp: parsed.REALTIME_MAX_UNAUTHENTICATED_PER_IP,
+      upgradesPerIpPer10s: parsed.REALTIME_UPGRADES_PER_IP_PER_10S,
+      maxConnectionsPerNode: parsed.REALTIME_MAX_CONNECTIONS_PER_NODE,
+      maxConnectionsPerUser: parsed.REALTIME_MAX_CONNECTIONS_PER_USER,
+      maxConnectionsPerProject: parsed.REALTIME_MAX_CONNECTIONS_PER_PROJECT,
+      projectMessagesPerSec: parsed.REALTIME_PROJECT_MESSAGES_PER_SEC,
+      userMessagesPerSec: parsed.REALTIME_USER_MESSAGES_PER_SEC,
+      connectionBytesPerSec: parsed.REALTIME_CONNECTION_BYTES_PER_SEC,
+    },
+    drain: {
+      batchSize: parsed.REALTIME_DRAIN_BATCH_SIZE,
+      batchIntervalMs: parsed.REALTIME_DRAIN_BATCH_INTERVAL_MS,
+    },
+  };
+}

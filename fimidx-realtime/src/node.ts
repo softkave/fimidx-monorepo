@@ -1,0 +1,1344 @@
+import { randomUUID } from "node:crypto";
+import type { Redis } from "ioredis";
+import uWS from "uWebSockets.js";
+import {
+  type IRealtimeTokenClaims,
+  kRealtimeCloseCodes,
+  kRealtimeLimits,
+  kRealtimeProtocol,
+} from "fimidx-core/definitions/realtime";
+import {
+  kRealtimeErrorCodes,
+  type RealtimeClientFrame,
+  type RealtimeErrorCode,
+  type RealtimeServerFrame,
+} from "fimidx-core/definitions/realtimeProtocol";
+import { evaluateConnectionAccess } from "fimidx-core/realtime/access";
+import {
+  authorizeRoomOp,
+  isOriginAllowedForAnyKey,
+  isOriginAllowedForKey,
+  type RealtimeRoomDenyReason,
+} from "fimidx-core/realtime/authorize";
+import {
+  decodeBinaryFrame,
+  decodeClientFrame,
+  encodeServerFrame,
+  makeErrorFrame,
+  payloadByteLength,
+} from "fimidx-core/realtime/codec";
+import {
+  decodeControlMessage,
+  type IRealtimeControlMessage,
+} from "fimidx-core/realtime/control";
+import {
+  acquireRealtimeConnectionSlot,
+  consumeRealtimeRate,
+  LocalTokenBucket,
+  releaseRealtimeConnectionSlot,
+  renewRealtimeConnectionSlots,
+} from "fimidx-core/realtime/limits";
+import type { RealtimePolicyCache } from "fimidx-core/realtime/policyCache";
+import {
+  decodeRoomEnvelope,
+  getRoomWatermark,
+  publishToRoom,
+  RealtimePublishConflictError,
+  RealtimePublishUncertainError,
+  type RealtimeRoomEnvelope,
+} from "fimidx-core/realtime/publish";
+import type { RealtimeRedisKeys } from "fimidx-core/realtime/redisKeys";
+import {
+  isRoomRevoked,
+  type RealtimeRevocations,
+} from "fimidx-core/realtime/revocations";
+import { matchRoomPattern } from "fimidx-core/realtime/rooms";
+import {
+  assertRefreshKeepsIdentity,
+  RealtimeAuthError,
+  verifyRealtimeToken,
+} from "fimidx-core/realtime/token";
+import type { RealtimeNodeConfig } from "./config.js";
+import { createSampler, type RealtimeLogger } from "./logger.js";
+import { RealtimeMetrics } from "./metrics.js";
+
+interface Membership {
+  room: string;
+  key: string;
+  index: number;
+  epoch: string;
+  /** Envelopes received between subscribe and the watermark read. */
+  buffer: RealtimeRoomEnvelope[] | null;
+  /** Rule pattern, for per-rule publish buckets. */
+  pattern: string;
+}
+
+interface Identity {
+  claims: IRealtimeTokenClaims;
+  kid: string;
+  expiresAt: number;
+}
+
+interface Connection {
+  id: string;
+  ws?: uWS.WebSocket<UserData>;
+  ip: string;
+  origin: string | null;
+  state: "pending" | "authenticating" | "authenticated" | "closed";
+  authTimer?: NodeJS.Timeout;
+  expiryTimer?: NodeJS.Timeout;
+  identity?: Identity;
+  rooms: Map<string, Membership>;
+  nextIndex: number;
+  publishBuckets: Map<string, LocalTokenBucket>;
+  bytesBucket: LocalTokenBucket;
+  /** Serializes async frame handling so ops apply in arrival order. */
+  queue: Promise<void>;
+  queued: number;
+  holdsUnauthenticatedSlot: boolean;
+  slots: { scope: string; id: string }[];
+}
+
+interface UserData {
+  conn: Connection;
+}
+
+interface LocalRoom {
+  projectId: string;
+  room: string;
+  channel: string;
+  members: Set<Membership & { conn: Connection }>;
+}
+
+export interface RealtimeNodeDeps {
+  config: RealtimeNodeConfig;
+  /** Command connection (no offline queue). */
+  redis: Redis;
+  /** Dedicated Pub/Sub connection. */
+  subscriber: Redis;
+  keys: RealtimeRedisKeys;
+  policy: RealtimePolicyCache;
+  revocations: RealtimeRevocations;
+  logger: RealtimeLogger;
+  metrics?: RealtimeMetrics;
+}
+
+const kMaxQueuedFramesPerConnection = 64;
+
+/** One uWS process: sockets in, Redis Pub/Sub for fan-out. */
+export class RealtimeNode {
+  readonly metrics: RealtimeMetrics;
+  private readonly config: RealtimeNodeConfig;
+  private readonly redis: Redis;
+  private readonly subscriber: Redis;
+  private readonly keys: RealtimeRedisKeys;
+  private readonly policy: RealtimePolicyCache;
+  private readonly revocations: RealtimeRevocations;
+  private readonly logger: RealtimeLogger;
+  private readonly sample = createSampler(20);
+  private readonly ctx: { redis: Redis; keys: RealtimeRedisKeys };
+
+  private app?: uWS.TemplatedApp;
+  private adminApp?: uWS.TemplatedApp;
+  private listenSocket?: uWS.us_listen_socket;
+  private adminListenSocket?: uWS.us_listen_socket;
+  private timers: NodeJS.Timeout[] = [];
+
+  private readonly connections = new Map<string, Connection>();
+  private readonly connectionsByProject = new Map<string, Set<Connection>>();
+  private readonly localRooms = new Map<string, LocalRoom>();
+  private readonly unauthenticatedByIp = new Map<string, number>();
+  private unauthenticated = 0;
+  private readonly upgradesByIp = new Map<string, number>();
+
+  private draining = false;
+  private stopped = false;
+  private redisHealthy = false;
+  private controlSubscribed = false;
+  private outageTimer?: NodeJS.Timeout;
+  private everHealthy = false;
+
+  port = 0;
+  adminPort = 0;
+
+  constructor(deps: RealtimeNodeDeps) {
+    this.config = deps.config;
+    this.redis = deps.redis;
+    this.subscriber = deps.subscriber;
+    this.keys = deps.keys;
+    this.policy = deps.policy;
+    this.revocations = deps.revocations;
+    this.logger = deps.logger;
+    this.metrics = deps.metrics ?? new RealtimeMetrics();
+    this.ctx = { redis: deps.redis, keys: deps.keys };
+    this.metrics.gauge("realtime_connections", "Open connections", () =>
+      this.connections.size
+    );
+    this.metrics.gauge(
+      "realtime_unauthenticated_connections",
+      "Connections awaiting auth",
+      () => this.unauthenticated
+    );
+    this.metrics.gauge("realtime_local_rooms", "Rooms with local members", () =>
+      this.localRooms.size
+    );
+    this.metrics.gauge("realtime_ready", "1 when accepting traffic", () =>
+      this.isReady() ? 1 : 0
+    );
+  }
+
+  get nodeId() {
+    return this.config.nodeId;
+  }
+
+  isReady() {
+    return !this.draining && this.redisHealthy && this.controlSubscribed;
+  }
+
+  // --- Lifecycle ---
+
+  async start() {
+    this.watchRedis();
+    this.subscriber.on("message", (channel: string, message: string) =>
+      this.onRedisMessage(channel, message)
+    );
+    await this.subscriber.subscribe(this.keys.controlChannel());
+    this.controlSubscribed = true;
+    this.updateRedisHealth();
+
+    this.app = uWS.App().ws<UserData>("/*", {
+      compression: uWS.DISABLED,
+      maxPayloadLength: kRealtimeLimits.maxFrameBytes,
+      idleTimeout: this.config.idleTimeoutSec,
+      sendPingsAutomatically: true,
+      maxBackpressure: this.config.maxBackpressureBytes,
+      closeOnBackpressureLimit: true,
+      upgrade: (res, req, context) => this.onUpgrade(res, req, context),
+      open: (ws) => this.onOpen(ws),
+      message: (ws, message, isBinary) => this.onMessage(ws, message, isBinary),
+      drain: () => this.metrics.inc("realtime_backpressure_drains_total"),
+      close: (ws, code) => this.onClose(ws, code),
+    });
+    this.app.any("/*", (res) => {
+      res.writeStatus("426 Upgrade Required").end("WebSocket only");
+    });
+    this.listenSocket = await listen(this.app, this.config.host, this.config.port);
+    this.port = uWS.us_socket_local_port(this.listenSocket);
+
+    this.adminApp = uWS
+      .App()
+      .get("/livez", (res) => {
+        res.writeStatus("200 OK").end("ok");
+      })
+      .get("/readyz", (res) => {
+        const ready = this.isReady();
+        res
+          .writeStatus(ready ? "200 OK" : "503 Service Unavailable")
+          .end(ready ? "ready" : this.draining ? "draining" : "not ready");
+      })
+      .get("/metrics", (res) => {
+        res
+          .writeHeader("Content-Type", "text/plain; version=0.0.4")
+          .end(this.metrics.render());
+      })
+      .any("/*", (res) => {
+        res.writeStatus("404 Not Found").end();
+      });
+    this.adminListenSocket = await listen(
+      this.adminApp,
+      this.config.host,
+      this.config.adminPort
+    );
+    this.adminPort = uWS.us_socket_local_port(this.adminListenSocket);
+
+    this.timers.push(
+      setInterval(() => this.recheckAll("interval"), kRealtimeLimits.grantRecheckIntervalMs),
+      setInterval(() => void this.renewSlots(), 30_000),
+      setInterval(() => this.upgradesByIp.clear(), 10_000)
+    );
+    for (const timer of this.timers) timer.unref();
+
+    this.logger.info("Realtime node listening", {
+      nodeId: this.nodeId,
+      port: this.port,
+      adminPort: this.adminPort,
+    });
+  }
+
+  /**
+   * Graceful shutdown: become unready, stop accepting, close sockets with
+   * 1012 in jittered batches, then release Redis state.
+   */
+  async drain() {
+    if (this.draining) return;
+    this.draining = true;
+    if (this.listenSocket) {
+      uWS.us_listen_socket_close(this.listenSocket);
+      this.listenSocket = undefined;
+    }
+
+    const all = [...this.connections.values()];
+    const { batchSize, batchIntervalMs } = this.config.drain;
+    for (let i = 0; i < all.length; i += batchSize) {
+      for (const conn of all.slice(i, i + batchSize)) {
+        this.closeConnection(conn, kRealtimeCloseCodes.serviceRestart, "server restarting");
+      }
+
+      if (i + batchSize < all.length) {
+        await sleep(batchIntervalMs / 2 + Math.random() * batchIntervalMs);
+      }
+    }
+
+    await this.renewSlots().catch(() => {});
+  }
+
+  async stop() {
+    await this.drain();
+    this.stopped = true;
+    for (const timer of this.timers) clearInterval(timer);
+    this.timers = [];
+    if (this.outageTimer) clearTimeout(this.outageTimer);
+    if (this.adminListenSocket) {
+      uWS.us_listen_socket_close(this.adminListenSocket);
+      this.adminListenSocket = undefined;
+    }
+
+    this.app?.close();
+    this.adminApp?.close();
+    this.metrics.close();
+  }
+
+  // --- Redis health ---
+
+  private watchRedis() {
+    for (const client of [this.redis, this.subscriber]) {
+      client.on("ready", () => this.updateRedisHealth());
+      client.on("close", () => this.updateRedisHealth());
+      client.on("end", () => this.updateRedisHealth());
+      client.on("reconnecting", () => this.updateRedisHealth());
+      client.on("error", (error) => {
+        if (this.sample("redis-error")) {
+          this.logger.warn("Redis error", { error });
+        }
+      });
+    }
+  }
+
+  private updateRedisHealth() {
+    if (this.stopped) return;
+    const healthy =
+      this.redis.status === "ready" && this.subscriber.status === "ready";
+    if (healthy === this.redisHealthy) return;
+    this.redisHealthy = healthy;
+
+    if (!healthy) {
+      this.metrics.inc("realtime_redis_outages_total");
+      this.logger.warn("Redis unhealthy; failing closed", { nodeId: this.nodeId });
+      this.outageTimer ??= setTimeout(() => {
+        this.outageTimer = undefined;
+        if (!this.redisHealthy) {
+          for (const conn of [...this.connections.values()]) {
+            this.closeConnection(conn, kRealtimeCloseCodes.serviceRestart, "redis unavailable");
+          }
+        }
+      }, kRealtimeLimits.redisOutageCloseMs);
+      return;
+    }
+
+    if (this.outageTimer) {
+      clearTimeout(this.outageTimer);
+      this.outageTimer = undefined;
+    }
+
+    if (this.everHealthy) {
+      // Missed invalidations and messages: drop cached policy, recheck every
+      // connection and ask members to reconcile their rooms.
+      this.logger.info("Redis recovered; revalidating", { nodeId: this.nodeId });
+      this.policy.clear();
+      this.recheckAll("redis-recovered");
+      for (const local of this.localRooms.values()) {
+        for (const member of local.members) {
+          this.send(member.conn, {
+            op: "resync_required",
+            room: member.room,
+            reason: "redis-recovered",
+          });
+        }
+      }
+    }
+
+    this.everHealthy = true;
+  }
+
+  // --- Upgrade and auth ---
+
+  private onUpgrade(
+    res: uWS.HttpResponse,
+    req: uWS.HttpRequest,
+    context: uWS.us_socket_context_t
+  ) {
+    const key = req.getHeader("sec-websocket-key");
+    const protocols = req.getHeader("sec-websocket-protocol");
+    const extensions = req.getHeader("sec-websocket-extensions");
+    const origin = req.getHeader("origin") || null;
+    const forwarded = this.config.trustProxy
+      ? req.getHeader("x-forwarded-for").split(",")[0]?.trim()
+      : "";
+    const ip = forwarded || Buffer.from(res.getRemoteAddressAsText()).toString();
+    const pid = req.getQuery("pid");
+    let aborted = false;
+    res.onAborted(() => {
+      aborted = true;
+    });
+
+    const reject = (status: string, reason: string) => {
+      this.metrics.inc("realtime_upgrade_rejections_total", { reason });
+      if (!aborted) res.cork(() => res.writeStatus(status).end(reason));
+    };
+
+    if (!this.isReady()) return reject("503 Service Unavailable", "not_ready");
+    if (
+      !protocols
+        .split(",")
+        .map((p) => p.trim())
+        .includes(kRealtimeProtocol)
+    ) {
+      return reject("400 Bad Request", "subprotocol");
+    }
+
+    const upgrades = (this.upgradesByIp.get(ip) ?? 0) + 1;
+    this.upgradesByIp.set(ip, upgrades);
+    if (upgrades > this.config.limits.upgradesPerIpPer10s) {
+      return reject("429 Too Many Requests", "upgrade_rate");
+    }
+
+    const { limits } = this.config;
+    if (this.connections.size >= limits.maxConnectionsPerNode) {
+      return reject("503 Service Unavailable", "node_full");
+    }
+
+    if (
+      this.unauthenticated >= limits.maxUnauthenticatedPerNode ||
+      (this.unauthenticatedByIp.get(ip) ?? 0) >= limits.maxUnauthenticatedPerIp
+    ) {
+      return reject("429 Too Many Requests", "unauthenticated_limit");
+    }
+
+    const conn: Connection = {
+      id: `c_${randomUUID()}`,
+      ip,
+      origin,
+      state: "pending",
+      rooms: new Map(),
+      nextIndex: 0,
+      publishBuckets: new Map(),
+      bytesBucket: new LocalTokenBucket(
+        limits.connectionBytesPerSec,
+        limits.connectionBytesPerSec * 2
+      ),
+      queue: Promise.resolve(),
+      queued: 0,
+      holdsUnauthenticatedSlot: true,
+      slots: [],
+    };
+    this.unauthenticated++;
+    this.unauthenticatedByIp.set(ip, (this.unauthenticatedByIp.get(ip) ?? 0) + 1);
+
+    const upgrade = () => {
+      if (aborted) {
+        this.releaseUnauthenticated(conn);
+        return;
+      }
+
+      res.cork(() =>
+        res.upgrade<UserData>({ conn }, key, kRealtimeProtocol, extensions, context)
+      );
+    };
+
+    if (!pid) return upgrade();
+
+    // Pre-auth origin check when the project is known.
+    this.policy
+      .getActiveKeys(pid)
+      .then((keys) => {
+        if (!isOriginAllowedForAnyKey(keys, origin)) {
+          this.releaseUnauthenticated(conn);
+          return reject("403 Forbidden", "origin");
+        }
+
+        upgrade();
+      })
+      .catch(() => {
+        this.releaseUnauthenticated(conn);
+        reject("503 Service Unavailable", "policy_unavailable");
+      });
+  }
+
+  private releaseUnauthenticated(conn: Connection) {
+    if (!conn.holdsUnauthenticatedSlot) return;
+    conn.holdsUnauthenticatedSlot = false;
+    this.unauthenticated--;
+    const count = (this.unauthenticatedByIp.get(conn.ip) ?? 1) - 1;
+    if (count <= 0) this.unauthenticatedByIp.delete(conn.ip);
+    else this.unauthenticatedByIp.set(conn.ip, count);
+  }
+
+  private onOpen(ws: uWS.WebSocket<UserData>) {
+    const { conn } = ws.getUserData();
+    conn.ws = ws;
+    this.connections.set(conn.id, conn);
+    this.metrics.inc("realtime_connections_opened_total");
+    conn.authTimer = setTimeout(() => {
+      if (conn.state === "pending" || conn.state === "authenticating") {
+        this.metrics.inc("realtime_auth_failures_total", { reason: "timeout" });
+        this.closeConnection(conn, kRealtimeCloseCodes.authTimeout, "auth timeout");
+      }
+    }, this.config.authTimeoutMs);
+  }
+
+  private onMessage(
+    ws: uWS.WebSocket<UserData>,
+    message: ArrayBuffer,
+    isBinary: boolean
+  ) {
+    const { conn } = ws.getUserData();
+    if (conn.state === "closed") return;
+    this.metrics.inc("realtime_messages_in_total");
+    this.metrics.inc("realtime_bytes_in_total", {}, message.byteLength);
+
+    if (conn.state !== "authenticated") {
+      if (conn.state === "authenticating" || isBinary) {
+        return this.closeConnection(conn, kRealtimeCloseCodes.protocolError, "authenticate first");
+      }
+
+      // Decoding copies out of the uWS buffer before any await.
+      const decoded = decodeClientFrame(message, {
+        maxBytes: kRealtimeLimits.authFrameMaxBytes,
+      });
+      if (!decoded.ok) {
+        this.metrics.inc("realtime_auth_failures_total", { reason: decoded.code });
+        return this.closeConnection(
+          conn,
+          decoded.code === "payload_too_large"
+            ? kRealtimeCloseCodes.payloadTooLarge
+            : kRealtimeCloseCodes.protocolError,
+          decoded.code
+        );
+      }
+
+      if (decoded.frame.op !== "auth") {
+        return this.closeConnection(conn, kRealtimeCloseCodes.protocolError, "authenticate first");
+      }
+
+      conn.state = "authenticating";
+      void this.authenticate(conn, decoded.frame.token);
+      return;
+    }
+
+    if (!conn.bytesBucket.consume(message.byteLength).allowed) {
+      this.metrics.inc("realtime_rate_limited_total", { scope: "connection_bytes" });
+      return this.send(conn, makeErrorFrame({
+        code: kRealtimeErrorCodes.rateLimited,
+        message: "Too many bytes per second",
+      }));
+    }
+
+    if (isBinary) {
+      // Binary routing (Yjs) arrives in phase 4; validate and reject for now.
+      const decoded = decodeBinaryFrame(message);
+      return this.send(conn, makeErrorFrame({
+        code: decoded.ok ? kRealtimeErrorCodes.forbidden : decoded.code,
+        message: decoded.ok ? "Binary frames are not enabled" : decoded.message,
+      }));
+    }
+
+    const decoded = decodeClientFrame(message);
+    if (!decoded.ok) {
+      return this.send(conn, makeErrorFrame({
+        code: decoded.code,
+        message: decoded.message,
+        id: decoded.id,
+      }));
+    }
+
+    const frame = decoded.frame;
+    if (frame.op === "auth") {
+      return this.closeConnection(conn, kRealtimeCloseCodes.protocolError, "already authenticated");
+    }
+
+    if (conn.queued >= kMaxQueuedFramesPerConnection) {
+      this.metrics.inc("realtime_rate_limited_total", { scope: "queue" });
+      return this.closeConnection(conn, kRealtimeCloseCodes.rateLimited, "too many pending requests");
+    }
+
+    conn.queued++;
+    conn.queue = conn.queue
+      .then(() => this.handleFrame(conn, frame))
+      .catch((error) => {
+        this.logger.error("Frame handler failed", { error, op: frame.op });
+        if ("id" in frame && frame.id) {
+          this.send(conn, makeErrorFrame({
+            code: kRealtimeErrorCodes.unavailable,
+            message: "Internal error",
+            id: frame.id,
+          }));
+        }
+      })
+      .finally(() => {
+        conn.queued--;
+      });
+  }
+
+  private async authenticate(conn: Connection, token: string) {
+    let identity: Identity;
+    try {
+      identity = await this.verify(conn, token);
+    } catch (error) {
+      const code = error instanceof RealtimeAuthError ? error.closeCode : kRealtimeCloseCodes.serviceRestart;
+      const reason = error instanceof RealtimeAuthError ? error.code : "unavailable";
+      this.metrics.inc("realtime_auth_failures_total", { reason });
+      if (this.sample("auth-failure")) {
+        this.logger.info("Realtime auth failed", { reason, connectionId: conn.id });
+      }
+
+      return this.closeConnection(conn, code, reason);
+    }
+
+    if (conn.state === "closed") return;
+
+    const { claims } = identity;
+    const { limits } = this.config;
+    const slots = [
+      { scope: "user", id: `${claims.pid}:${claims.sub}`, limit: limits.maxConnectionsPerUser },
+      { scope: "project", id: claims.pid, limit: limits.maxConnectionsPerProject },
+    ];
+    for (const slot of slots) {
+      let admitted = false;
+      try {
+        admitted = await acquireRealtimeConnectionSlot(this.ctx, {
+          ...slot,
+          connectionId: conn.id,
+        });
+      } catch {
+        return this.closeConnection(conn, kRealtimeCloseCodes.serviceRestart, "unavailable");
+      }
+
+      if (!admitted) {
+        this.metrics.inc("realtime_rate_limited_total", { scope: `${slot.scope}_connections` });
+        return this.closeConnection(conn, kRealtimeCloseCodes.rateLimited, `${slot.scope} connection limit`);
+      }
+
+      conn.slots.push({ scope: slot.scope, id: slot.id });
+      if (isClosed(conn)) {
+        return void this.releaseSlots(conn);
+      }
+    }
+
+    clearTimeout(conn.authTimer);
+    this.releaseUnauthenticated(conn);
+    conn.state = "authenticated";
+    this.setIdentity(conn, identity);
+    let projectConns = this.connectionsByProject.get(claims.pid);
+    if (!projectConns) {
+      projectConns = new Set();
+      this.connectionsByProject.set(claims.pid, projectConns);
+    }
+
+    projectConns.add(conn);
+    this.metrics.inc("realtime_auth_success_total");
+    this.send(conn, {
+      op: "authenticated",
+      connectionId: conn.id,
+      expiresAt: identity.expiresAt,
+    });
+  }
+
+  /** Full verification: signature, claims, origin and revocations. */
+  private async verify(conn: Connection, token: string): Promise<Identity> {
+    if (!this.isReady()) {
+      throw new RealtimeAuthError("unavailable", "Not ready");
+    }
+
+    const verified = await verifyRealtimeToken({
+      token,
+      getActiveKey: (pid, kid) => this.policy.getActiveKey(pid, kid),
+    });
+    if (!isOriginAllowedForKey(verified.key, conn.origin)) {
+      throw new RealtimeAuthError("forbidden", "Origin not allowed");
+    }
+
+    let revoked;
+    try {
+      revoked = await this.revocations.check({
+        projectId: verified.claims.pid,
+        jti: verified.claims.jti,
+        sub: verified.claims.sub,
+        iat: verified.claims.iat,
+      });
+    } catch {
+      throw new RealtimeAuthError("unavailable", "Revocations unavailable");
+    }
+
+    if (revoked.connection) {
+      throw new RealtimeAuthError("forbidden", "Token revoked");
+    }
+
+    return {
+      claims: verified.claims,
+      kid: verified.key.kid,
+      expiresAt: verified.expiresAt,
+    };
+  }
+
+  private setIdentity(conn: Connection, identity: Identity) {
+    conn.identity = identity;
+    clearTimeout(conn.expiryTimer);
+    const closeAt = identity.expiresAt + kRealtimeLimits.clockSkewSec * 1000;
+    conn.expiryTimer = setTimeout(() => {
+      this.metrics.inc("realtime_token_expirations_total");
+      this.closeConnection(conn, kRealtimeCloseCodes.tokenExpired, "token expired");
+    }, Math.max(0, closeAt - Date.now()));
+  }
+
+  // --- Frames ---
+
+  private async handleFrame(
+    conn: Connection,
+    frame: Exclude<RealtimeClientFrame, { op: "auth" }>
+  ) {
+    if (conn.state !== "authenticated") return;
+    if (!this.isReady()) {
+      if ("id" in frame && frame.id) {
+        this.send(conn, makeErrorFrame({
+          code: kRealtimeErrorCodes.unavailable,
+          message: "Temporarily unavailable",
+          id: frame.id,
+        }));
+      }
+      return;
+    }
+
+    switch (frame.op) {
+      case "join":
+        return this.join(conn, frame);
+      case "leave":
+        return this.leave(conn, frame.room, frame.id);
+      case "publish":
+        return this.publish(conn, frame);
+      case "auth.refresh":
+        return this.refresh(conn, frame);
+      case "presence.set":
+        return this.sendError(conn, kRealtimeErrorCodes.forbidden, "Presence is not enabled yet", frame.id, frame.room);
+      case "history":
+        return this.sendError(conn, kRealtimeErrorCodes.historyUnavailable, "History is not enabled yet", frame.id, frame.room);
+    }
+  }
+
+  private async join(
+    conn: Connection,
+    frame: Extract<RealtimeClientFrame, { op: "join" }>
+  ) {
+    const identity = conn.identity!;
+    const { pid } = identity.claims;
+    const existing = conn.rooms.get(frame.room);
+    if (existing) {
+      const wm = await getRoomWatermark(this.ctx, pid, frame.room);
+      return this.send(conn, {
+        op: "joined",
+        id: frame.id,
+        room: frame.room,
+        roomIndex: existing.index,
+        epoch: existing.epoch,
+        seq: wm.seq,
+      });
+    }
+
+    if (conn.rooms.size >= kRealtimeLimits.maxRoomsPerConnection) {
+      return this.sendError(conn, kRealtimeErrorCodes.roomLimit, "Too many rooms", frame.id, frame.room);
+    }
+
+    const rules = await this.policy.getRules(pid);
+    const decision = authorizeRoomOp({
+      rules,
+      grants: identity.claims.grants,
+      room: frame.room,
+      op: "subscribe",
+      origin: conn.origin,
+    });
+    if (!decision.ok) {
+      return this.sendDenied(conn, decision.reason, frame.id, frame.room);
+    }
+
+    const revoked = await this.revocations.check({
+      projectId: pid,
+      jti: identity.claims.jti,
+      sub: identity.claims.sub,
+      iat: identity.claims.iat,
+    });
+    if (revoked.connection) {
+      return this.closeConnection(conn, kRealtimeCloseCodes.forbidden, "revoked");
+    }
+
+    if (isRoomRevoked(revoked, frame.room)) {
+      return this.sendError(conn, kRealtimeErrorCodes.forbidden, "Access revoked", frame.id, frame.room);
+    }
+
+    if (conn.state !== "authenticated") return;
+    const membership: Membership & { conn: Connection } = {
+      conn,
+      room: frame.room,
+      key: roomKey(pid, frame.room),
+      index: conn.nextIndex++,
+      epoch: "",
+      buffer: [],
+      pattern: decision.rule.pattern,
+    };
+    conn.rooms.set(frame.room, membership);
+    let wm: { epoch: string; seq: string };
+    try {
+      await this.addLocalMember(pid, frame.room, membership);
+      // Subscribed: anything published from here on is buffered, so the
+      // watermark read below can't miss messages.
+      wm = await getRoomWatermark(this.ctx, pid, frame.room);
+    } catch (error) {
+      if (conn.rooms.get(frame.room) === membership) {
+        conn.rooms.delete(frame.room);
+        this.removeLocalMember(membership);
+      }
+
+      throw error;
+    }
+
+    if (conn.rooms.get(frame.room) !== membership || conn.state !== "authenticated") {
+      return;
+    }
+
+    membership.epoch = wm.epoch;
+    this.send(conn, {
+      op: "joined",
+      id: frame.id,
+      room: frame.room,
+      roomIndex: membership.index,
+      epoch: wm.epoch,
+      seq: wm.seq,
+    });
+    const buffered = membership.buffer ?? [];
+    membership.buffer = null;
+    const watermark = BigInt(wm.seq);
+    for (const envelope of buffered) {
+      if (envelope.s && envelope.e === wm.epoch && BigInt(envelope.s) <= watermark) {
+        continue;
+      }
+
+      this.deliver(membership, envelope);
+    }
+
+    this.metrics.inc("realtime_joins_total");
+  }
+
+  private leave(conn: Connection, room: string, id?: string, code?: number, reason?: string) {
+    const membership = conn.rooms.get(room);
+    if (membership) {
+      conn.rooms.delete(room);
+      this.removeLocalMember(membership as Membership & { conn: Connection });
+    }
+
+    this.send(conn, {
+      op: "left",
+      room,
+      ...(id ? { id } : {}),
+      ...(code ? { code } : {}),
+      ...(reason ? { reason } : {}),
+    });
+  }
+
+  private async publish(
+    conn: Connection,
+    frame: Extract<RealtimeClientFrame, { op: "publish" }>
+  ) {
+    const identity = conn.identity!;
+    const { claims } = identity;
+    const membership = conn.rooms.get(frame.room);
+    if (!membership) {
+      return this.sendError(conn, kRealtimeErrorCodes.notJoined, "Join the room before publishing", frame.id, frame.room);
+    }
+
+    const rules = await this.policy.getRules(claims.pid);
+    const decision = authorizeRoomOp({
+      rules,
+      grants: claims.grants,
+      room: frame.room,
+      op: "publish",
+      origin: conn.origin,
+    });
+    if (!decision.ok) {
+      return this.sendDenied(conn, decision.reason, frame.id, frame.room);
+    }
+
+    const rule = decision.rule;
+    if (payloadByteLength(frame.data) > rule.maxPayloadBytes) {
+      return this.sendError(conn, kRealtimeErrorCodes.payloadTooLarge, `Payload exceeds ${rule.maxPayloadBytes} bytes`, frame.id, frame.room);
+    }
+
+    let bucket = conn.publishBuckets.get(rule.pattern);
+    if (!bucket) {
+      bucket = new LocalTokenBucket(rule.publishRatePerSec);
+      conn.publishBuckets.set(rule.pattern, bucket);
+    } else {
+      bucket.setRate(rule.publishRatePerSec);
+    }
+
+    if (!bucket.consume().allowed) {
+      this.metrics.inc("realtime_rate_limited_total", { scope: "connection_publish" });
+      return this.sendError(conn, kRealtimeErrorCodes.rateLimited, "Publishing too fast", frame.id, frame.room);
+    }
+
+    const { limits } = this.config;
+    const [user, project] = await Promise.all([
+      consumeRealtimeRate(this.ctx, {
+        scope: "user",
+        id: `${claims.pid}:${claims.sub}`,
+        ratePerSec: limits.userMessagesPerSec,
+      }),
+      consumeRealtimeRate(this.ctx, {
+        scope: "project",
+        id: claims.pid,
+        ratePerSec: limits.projectMessagesPerSec,
+      }),
+    ]);
+    if (!user.allowed || !project.allowed) {
+      this.metrics.inc("realtime_rate_limited_total", {
+        scope: user.allowed ? "project_publish" : "user_publish",
+      });
+      return this.sendError(conn, kRealtimeErrorCodes.rateLimited, "Publishing too fast", frame.id, frame.room);
+    }
+
+    try {
+      const result = await publishToRoom(this.ctx, {
+        projectId: claims.pid,
+        room: frame.room,
+        event: frame.event,
+        data: frame.data,
+        from: {
+          sub: claims.sub,
+          connectionId: conn.id,
+          ...(claims.info ? { info: claims.info } : {}),
+        },
+        publisher: `sub:${claims.sub}`,
+        publishId: frame.id,
+        exclude: frame.echo ? [] : [conn.id],
+        ephemeral: frame.ephemeral,
+        history: rule.history,
+      });
+      this.metrics.inc("realtime_publishes_total", { source: "socket" });
+      this.send(conn, {
+        op: "ack",
+        id: frame.id,
+        ...("seq" in result ? { seq: result.seq } : {}),
+      });
+    } catch (error) {
+      if (error instanceof RealtimePublishConflictError) {
+        return this.sendError(conn, kRealtimeErrorCodes.publishConflict, error.message, frame.id, frame.room);
+      }
+
+      if (error instanceof RealtimePublishUncertainError) {
+        return this.sendError(conn, kRealtimeErrorCodes.unavailable, error.message, frame.id, frame.room);
+      }
+
+      throw error;
+    }
+  }
+
+  /**
+   * Swaps the token without reconnecting. Reverifies everything, keeps project
+   * and subject, and removes memberships the new token no longer allows
+   * before acknowledging.
+   */
+  private async refresh(
+    conn: Connection,
+    frame: Extract<RealtimeClientFrame, { op: "auth.refresh" }>
+  ) {
+    const current = conn.identity!;
+    let next: Identity;
+    try {
+      next = await this.verify(conn, frame.token);
+      assertRefreshKeepsIdentity(current.claims, next.claims);
+    } catch (error) {
+      if (error instanceof RealtimeAuthError && error.code === "forbidden") {
+        this.metrics.inc("realtime_auth_failures_total", { reason: "refresh_forbidden" });
+        return this.closeConnection(conn, kRealtimeCloseCodes.forbidden, "refresh forbidden");
+      }
+
+      const code =
+        error instanceof RealtimeAuthError && error.code === "token_expired"
+          ? kRealtimeErrorCodes.tokenExpired
+          : error instanceof RealtimeAuthError && error.code === "invalid_token"
+            ? kRealtimeErrorCodes.invalidToken
+            : kRealtimeErrorCodes.unavailable;
+      return this.sendError(conn, code, "Refresh failed", frame.id);
+    }
+
+    if (conn.state !== "authenticated") return;
+    const result = await evaluateConnectionAccess({
+      identity: { claims: next.claims, kid: next.kid, origin: conn.origin },
+      rooms: [...conn.rooms.keys()].map((room) => ({ room })),
+      policy: this.policy,
+      revocations: this.revocations,
+    });
+    if (result.close) {
+      return this.closeConnection(conn, result.close.code, result.close.reason);
+    }
+
+    for (const { room, reason } of result.leave) {
+      this.leave(conn, room, undefined, kRealtimeCloseCodes.forbidden, reason);
+    }
+
+    this.setIdentity(conn, next);
+    this.send(conn, {
+      op: "authenticated",
+      id: frame.id,
+      connectionId: conn.id,
+      expiresAt: next.expiresAt,
+    });
+  }
+
+  // --- Rechecks and control ---
+
+  private recheckAll(reason: string) {
+    for (const conn of this.connections.values()) {
+      if (conn.state === "authenticated") void this.recheck(conn, reason);
+    }
+  }
+
+  private recheckProject(projectId: string, filter?: (conn: Connection) => boolean) {
+    for (const conn of this.connectionsByProject.get(projectId) ?? []) {
+      if (conn.state === "authenticated" && (!filter || filter(conn))) {
+        void this.recheck(conn, "control");
+      }
+    }
+  }
+
+  /** Re-evaluates a connection; runs through the connection queue. */
+  private recheck(conn: Connection, reason: string) {
+    conn.queue = conn.queue.then(async () => {
+      if (conn.state !== "authenticated" || !conn.identity) return;
+      const result = await evaluateConnectionAccess({
+        identity: {
+          claims: conn.identity.claims,
+          kid: conn.identity.kid,
+          origin: conn.origin,
+        },
+        rooms: [...conn.rooms.keys()].map((room) => ({ room })),
+        policy: this.policy,
+        revocations: this.revocations,
+      });
+      if (result.close) {
+        // Policy outages are handled by the Redis outage timer instead of
+        // dropping every connection on a transient failure.
+        if (result.close.code === kRealtimeCloseCodes.serviceRestart && reason === "interval") {
+          return;
+        }
+
+        this.metrics.inc("realtime_recheck_closes_total", { reason: result.close.reason });
+        return this.closeConnection(conn, result.close.code, result.close.reason);
+      }
+
+      for (const { room, reason: leaveReason } of result.leave) {
+        this.metrics.inc("realtime_recheck_leaves_total");
+        this.leave(conn, room, undefined, kRealtimeCloseCodes.forbidden, leaveReason);
+      }
+    }).catch((error) => {
+      this.logger.error("Recheck failed", { error });
+    });
+  }
+
+  private onRedisMessage(channel: string, message: string) {
+    if (channel === this.keys.controlChannel()) {
+      const control = decodeControlMessage(message);
+      if (control) this.onControl(control);
+      return;
+    }
+
+    const parsed = this.keys.parseRoomChannel(channel);
+    if (!parsed) return;
+    const local = this.localRooms.get(roomKey(parsed.projectId, parsed.room));
+    if (!local) return;
+    const envelope = decodeRoomEnvelope(message);
+    if (!envelope) return;
+
+    let messageJson: string | undefined;
+    let cursorJson: string | undefined;
+    for (const member of local.members) {
+      if (member.buffer) {
+        member.buffer.push(envelope);
+        continue;
+      }
+
+      if (envelope.e && member.epoch && envelope.e !== member.epoch) {
+        member.epoch = envelope.e;
+        this.send(member.conn, {
+          op: "resync_required",
+          room: member.room,
+          reason: "epoch",
+        });
+        continue;
+      }
+
+      if (envelope.x.includes(member.conn.id)) {
+        if (!envelope.s) continue;
+        cursorJson ??= encodeServerFrame({ op: "cursor", room: local.room, seq: envelope.s });
+        this.sendRaw(member.conn, cursorJson);
+      } else {
+        messageJson ??= encodeServerFrame(messageFrame(local.room, envelope));
+        this.sendRaw(member.conn, messageJson);
+      }
+    }
+  }
+
+  private deliver(member: Membership & { conn: Connection }, envelope: RealtimeRoomEnvelope) {
+    if (envelope.e && envelope.e !== member.epoch) {
+      member.epoch = envelope.e;
+      return this.send(member.conn, { op: "resync_required", room: member.room, reason: "epoch" });
+    }
+
+    if (envelope.x.includes(member.conn.id)) {
+      if (envelope.s) this.send(member.conn, { op: "cursor", room: member.room, seq: envelope.s });
+      return;
+    }
+
+    this.send(member.conn, messageFrame(member.room, envelope));
+  }
+
+  private onControl(message: IRealtimeControlMessage) {
+    switch (message.type) {
+      case "policy.invalidate":
+        this.policy.invalidate(message.projectId);
+        return this.recheckProject(message.projectId);
+      case "revocation":
+        return this.recheckProject(
+          message.projectId,
+          (conn) =>
+            (!message.jti || conn.identity?.claims.jti === message.jti) &&
+            (!message.sub || conn.identity?.claims.sub === message.sub)
+        );
+      case "kick":
+        return this.kick(message);
+    }
+  }
+
+  /** Disconnects current matches; filters intersect. */
+  private kick(message: Extract<IRealtimeControlMessage, { type: "kick" }>) {
+    for (const conn of [...(this.connectionsByProject.get(message.projectId) ?? [])]) {
+      const claims = conn.identity?.claims;
+      if (!claims) continue;
+      if (message.connectionId && conn.id !== message.connectionId) continue;
+      if (message.sub && claims.sub !== message.sub) continue;
+      if (message.jti && claims.jti !== message.jti) continue;
+
+      if (message.room || message.roomPattern) {
+        for (const room of [...conn.rooms.keys()]) {
+          if (message.room && room !== message.room) continue;
+          if (message.roomPattern && !matchRoomPattern(message.roomPattern, room)) continue;
+          this.leave(conn, room, undefined, message.code, message.reason);
+        }
+      } else {
+        this.closeConnection(conn, message.code, message.reason);
+      }
+    }
+  }
+
+  // --- Local rooms ---
+
+  private async addLocalMember(
+    projectId: string,
+    room: string,
+    membership: Membership & { conn: Connection }
+  ) {
+    const key = roomKey(projectId, room);
+    let local = this.localRooms.get(key);
+    if (!local) {
+      local = {
+        projectId,
+        room,
+        channel: this.keys.roomChannel(projectId, room),
+        members: new Set(),
+      };
+      this.localRooms.set(key, local);
+      local.members.add(membership);
+      await this.subscriber.subscribe(local.channel);
+      return;
+    }
+
+    local.members.add(membership);
+    // Another join may still be subscribing; Redis processes our commands
+    // in order, so a no-op subscribe waits for it.
+    await this.subscriber.subscribe(local.channel);
+  }
+
+  private removeLocalMember(membership: Membership & { conn: Connection }) {
+    const local = this.localRooms.get(membership.key);
+    if (!local) return;
+    local.members.delete(membership);
+    if (local.members.size === 0) {
+      this.localRooms.delete(membership.key);
+      this.subscriber.unsubscribe(local.channel).catch(() => {});
+    }
+  }
+
+  // --- Sending and closing ---
+
+  private send(conn: Connection, frame: RealtimeServerFrame) {
+    this.sendRaw(conn, encodeServerFrame(frame));
+  }
+
+  private sendRaw(conn: Connection, json: string) {
+    if (conn.state === "closed" || !conn.ws) return;
+    const status = conn.ws.send(json, false);
+    this.metrics.inc("realtime_messages_out_total");
+    this.metrics.inc("realtime_bytes_out_total", {}, json.length);
+    if (status === 2) this.metrics.inc("realtime_backpressure_drops_total");
+  }
+
+  private sendError(
+    conn: Connection,
+    code: RealtimeErrorCode,
+    message: string,
+    id?: string,
+    room?: string
+  ) {
+    this.send(conn, makeErrorFrame({ code, message, id, room }));
+  }
+
+  private sendDenied(
+    conn: Connection,
+    reason: RealtimeRoomDenyReason,
+    id: string | undefined,
+    room: string
+  ) {
+    this.sendError(
+      conn,
+      reason === "invalid_room" ? kRealtimeErrorCodes.invalidRoom : kRealtimeErrorCodes.forbidden,
+      denyMessages[reason],
+      id,
+      room
+    );
+  }
+
+  private closeConnection(conn: Connection, code: number, reason: string) {
+    if (conn.state === "closed") return;
+    if (conn.ws) {
+      // end() triggers onClose, which does the cleanup.
+      conn.ws.end(code, reason.slice(0, 120));
+    } else {
+      this.cleanup(conn);
+    }
+  }
+
+  private onClose(ws: uWS.WebSocket<UserData>, code: number) {
+    const { conn } = ws.getUserData();
+    this.metrics.inc("realtime_connections_closed_total", { code: String(code) });
+    if (code === 1006 && conn.state === "authenticated") {
+      this.metrics.inc("realtime_abnormal_closes_total");
+    }
+
+    this.cleanup(conn);
+  }
+
+  private cleanup(conn: Connection) {
+    if (conn.state === "closed") return;
+    conn.state = "closed";
+    conn.ws = undefined;
+    clearTimeout(conn.authTimer);
+    clearTimeout(conn.expiryTimer);
+    this.releaseUnauthenticated(conn);
+    for (const membership of conn.rooms.values()) {
+      this.removeLocalMember(membership as Membership & { conn: Connection });
+    }
+
+    conn.rooms.clear();
+    this.connections.delete(conn.id);
+    const pid = conn.identity?.claims.pid;
+    if (pid) {
+      const set = this.connectionsByProject.get(pid);
+      set?.delete(conn);
+      if (set && set.size === 0) this.connectionsByProject.delete(pid);
+    }
+
+    void this.releaseSlots(conn);
+  }
+
+  private async releaseSlots(conn: Connection) {
+    const slots = conn.slots;
+    conn.slots = [];
+    await Promise.all(
+      slots.map((slot) =>
+        releaseRealtimeConnectionSlot(this.ctx, { ...slot, connectionId: conn.id }).catch(() => {})
+      )
+    );
+  }
+
+  private async renewSlots() {
+    const slots = [];
+    for (const conn of this.connections.values()) {
+      for (const slot of conn.slots) slots.push({ ...slot, connectionId: conn.id });
+    }
+
+    try {
+      await renewRealtimeConnectionSlots(this.ctx, slots);
+    } catch (error) {
+      if (this.sample("renew-slots")) {
+        this.logger.warn("Failed to renew connection slots", { error });
+      }
+    }
+  }
+
+  /** Test hook: connection count and local room count. */
+  stats() {
+    return {
+      connections: this.connections.size,
+      unauthenticated: this.unauthenticated,
+      localRooms: this.localRooms.size,
+    };
+  }
+}
+
+const denyMessages: Record<RealtimeRoomDenyReason, string> = {
+  invalid_room: "Invalid room name",
+  no_rule: "No rule allows this room",
+  no_grant: "Token does not grant this room",
+  op_disabled: "Operation is disabled for this room",
+  origin_not_allowed: "Origin not allowed for this room",
+};
+
+/** Not narrowed by TypeScript, for state checks after an await. */
+function isClosed(conn: Connection) {
+  return conn.state === "closed";
+}
+
+function roomKey(projectId: string, room: string) {
+  return `${projectId}\u0000${room}`;
+}
+
+function messageFrame(room: string, envelope: RealtimeRoomEnvelope): RealtimeServerFrame {
+  return {
+    op: "message",
+    room,
+    event: envelope.ev,
+    data: envelope.d,
+    from: envelope.f,
+    ...(envelope.s ? { seq: envelope.s } : {}),
+  };
+}
+
+function listen(app: uWS.TemplatedApp, host: string, port: number) {
+  return new Promise<uWS.us_listen_socket>((resolve, reject) => {
+    app.listen(host, port, (socket) => {
+      if (socket) resolve(socket);
+      else reject(new Error(`Failed to listen on ${host}:${port}`));
+    });
+  });
+}
+
+function sleep(ms: number) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}

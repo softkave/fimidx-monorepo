@@ -21,6 +21,7 @@ export const kObjTags = {
   realtimeKey: "realtimeKey",
   realtimeRule: "realtimeRule",
   realtimeUsage: "realtimeUsage",
+  realtimeAudit: "realtimeAudit",
 } as const;
 
 export type ObjTag = (typeof kObjTags)[keyof typeof kObjTags];
@@ -44,6 +45,7 @@ export const kObjTagShortForms: Record<ObjTag, string> = {
   [kObjTags.realtimeKey]: "rkey",
   [kObjTags.realtimeRule]: "rrul",
   [kObjTags.realtimeUsage]: "ruse",
+  [kObjTags.realtimeAudit]: "raud",
 } as const;
 
 /** Separator between tag short form and the rest of the id (e.g. "proj_01933..."). */

@@ -1,21 +1,9 @@
-import { kFimidxPermissions } from "fimidx-core/definitions/permission";
-import {
-  getRealtimeRoomsEndpointSchema,
-  type IGetRealtimeRoomsEndpointResponse,
-} from "fimidx-core/definitions/realtimeApi";
-import { getRealtimeActiveRooms } from "fimidx-core/serverHelpers/realtime/realtimeActions";
+import { type IGetRealtimeRoomsEndpointResponse } from "fimidx-core/definitions/realtimeApi";
 import { NextMaybeAuthenticatedEndpointFn } from "../../types";
-import { authorizeRealtimeProject } from "./authorizeRealtimeProject";
+import { listRealtimeRooms } from "./realtimeOperations";
 
 export const getRealtimeRoomsEndpoint: NextMaybeAuthenticatedEndpointFn<
   IGetRealtimeRoomsEndpointResponse
 > = async ({ req, session }) => {
-  const input = getRealtimeRoomsEndpointSchema.parse(await req.json());
-  await authorizeRealtimeProject({
-    projectId: input.projectId,
-    action: kFimidxPermissions.realtime.read,
-    session,
-  });
-
-  return getRealtimeActiveRooms(input);
+  return listRealtimeRooms({ caller: session, input: await req.json() });
 };

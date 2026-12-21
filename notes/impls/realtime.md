@@ -108,6 +108,25 @@ Server actions (all POST, helpers in
   node removes its members once the lease lapses. A node that lost its lease
   or saw Redis recover reconciles from its local state. Counts are therefore
   exact for live nodes and stale for at most one lease after a crash.
+- The REST routes and MCP tools share
+  `ixtb-nextjs/src/lib/endpoints/external/realtime/realtimeOperations.ts`
+  (authorize, audit, run). A client token's own permissions decide, even
+  when MCP also passes its creator's user ID.
+
+MCP tools (`/api/mcp`): `realtime_list_rooms` (`realtime:read`),
+`realtime_publish` (`realtime:publish`) and `realtime_kick` (`realtime:kick`).
+Projects resolve like the log tools (`projectId`, `orgName` + `projectName`,
+or `project` slug). Publishes from MCP and REST with the same token share one
+dedupe scope. Revoke is REST-only for now.
+
+Audit: every publish, kick and revoke that passes authorization writes a
+`realtimeAudit` obj (`fimidx-core/src/serverHelpers/realtime/realtimeAudit.ts`)
+with `action`, `via` (`api` or `mcp`), `userId`, `clientTokenId`, the outcome
+and error message, and a request summary. Publish summaries keep room or
+recipient count, event, id and ephemeral plus per-status result counts, never
+`data`. Denied calls aren't recorded. A failed audit write is logged and
+doesn't fail an action that already ran. Read with `getRealtimeAuditEvents`
+(newest first); there is no route or page for it yet.
 
 Dashboard: Project → Realtime (`/app/orgs/:orgId/projects/:projectId/realtime/keys`
 and `/rules`). Forms validate with the same zod endpoint schemas as the API

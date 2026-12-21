@@ -8,7 +8,7 @@ import type { IMaybeAuthenticatedRequest } from "../../../serverHelpers/wrapAuth
 export async function authorizeRealtimeProject(params: {
   projectId: string;
   action: string;
-  session: IMaybeAuthenticatedRequest;
+  session: Pick<IMaybeAuthenticatedRequest, "userId" | "clientToken">;
 }) {
   const { projectId, action, session } = params;
   await checkPermissionForClientTokenOrUser({

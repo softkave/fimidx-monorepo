@@ -77,6 +77,9 @@ describe("fimidx MCP tools", () => {
       "list_projects",
       "list_log_fields",
       "list_logs",
+      "realtime_list_rooms",
+      "realtime_publish",
+      "realtime_kick",
       "report_issue",
     ]);
     expect(mocks.tools.list_logs.config.description).toContain(
@@ -95,6 +98,7 @@ describe("fimidx MCP tools", () => {
       "list_projects",
       "list_log_fields",
       "list_logs",
+      "realtime_list_rooms",
     ];
     for (const name of readOnlyTools) {
       expect(mocks.tools[name].config.annotations).toEqual({
@@ -109,6 +113,14 @@ describe("fimidx MCP tools", () => {
       destructiveHint: false,
       idempotentHint: false,
       openWorldHint: true,
+    });
+    expect(mocks.tools.realtime_publish.config.annotations).toMatchObject({
+      readOnlyHint: false,
+      openWorldHint: true,
+    });
+    expect(mocks.tools.realtime_kick.config.annotations).toMatchObject({
+      readOnlyHint: false,
+      destructiveHint: true,
     });
   });
 

@@ -46,6 +46,14 @@
     "./indexIsomorphic": {
       "types": "./build/indexIsomorphic.d.ts",
       "default": "./build/indexIsomorphic.js"
+    },
+    "./realtime": {
+      "types": "./build/realtime/index.d.ts",
+      "default": "./build/realtime/index.js"
+    },
+    "./realtime/server": {
+      "types": "./build/realtime/server/index.d.ts",
+      "node": "./build/realtime/server/index.js"
     }
   },
   "files": [

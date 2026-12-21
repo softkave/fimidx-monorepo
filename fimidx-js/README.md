@@ -15,6 +15,8 @@ npm install fimidx
 | `fimidx` / `fimidx/indexIsomorphic` | Default. Loggers + endpoints (Node and browser). |
 | `fimidx/indexNode` | Node-only APIs such as `uploadSourceMaps`. |
 | `fimidx/indexBrowser` | Same as isomorphic; explicit browser entry. |
+| `fimidx/realtime` | Realtime protocol types, close codes and the socket client (browser and Node). |
+| `fimidx/realtime/server` | Server-only: realtime token signing and the Next.js token route. |
 
 Default API base URL: `https://dx.fimidara.com/api`.
 
@@ -147,6 +149,52 @@ await uploadSourceMaps({
   // fimidaraUrl: 'https://api.fimidara.com',
 });
 ```
+
+## Realtime tokens (server)
+
+Realtime connections authenticate with short-lived Ed25519 tokens that your
+backend signs locally. fimidx stores only the public key.
+
+1. Create a key pair once and register the public key with fimidx. Keep the
+   private key in your server's secrets.
+
+```ts
+import {generateRealtimeKeyPair} from 'fimidx/realtime/server';
+
+const {publicKey, privateKey} = generateRealtimeKeyPair();
+// Register publicKey in fimidx; note the returned kid.
+```
+
+2. Expose a token route that runs your own access check and returns grants:
+
+```ts
+// app/api/realtime/token/route.ts
+import {createRealtimeTokenRoute} from 'fimidx/realtime/server';
+
+export const POST = createRealtimeTokenRoute({
+  key: {
+    privateKey: process.env.FIMIDX_REALTIME_PRIVATE_KEY!,
+    kid: process.env.FIMIDX_REALTIME_KID!,
+    projectId: process.env.FIMIDX_PROJECT_ID!,
+  },
+  async authorize(request, body) {
+    const user = await getSignedInUser(request);
+    if (!user) return new Response('Sign in', {status: 401});
+    const {postId} = body as {postId: string};
+    if (!(await canReadPost(user, postId))) return null; // 403
+    return {
+      sub: user.id,
+      info: {name: user.name},
+      grants: [{room: `post:${postId}`, ops: ['subscribe', 'presence']}],
+    };
+  },
+});
+```
+
+The route responds with `{token, expiresAt}` and `Cache-Control: no-store`.
+Tokens last 10 minutes by default (`ttlSec`, at most 15 minutes). Use
+`mintRealtimeToken(key, claims)` directly outside Next.js. Room grants are
+colon-delimited patterns where `*` matches exactly one segment.
 
 ## CLI
 

@@ -15,6 +15,7 @@ checkout. Each phase is a stacked branch created from the previous phase tip.
 | `feat/realtime-p1a` | `feat/realtime-p0` @ `6dfae93`            |
 | `feat/realtime-p1b` | `feat/realtime-p1a` @ `bcec30e`           |
 | `feat/realtime-p2a` | `feat/realtime-p1b` @ `5a6d42f`           |
+| `feat/realtime-p3`  | `feat/realtime-p2a` @ `6f0aa87`           |
 
 ## Fixed along the way
 
@@ -25,7 +26,8 @@ checkout. Each phase is a stacked branch created from the previous phase tip.
 
 ## Known pre-existing test failures
 
-- `fimidx-core` `runSymbolication.test.ts` (2 tests) seeds a local cache entry
+- `fimidx-core` `runSymbolication.test.ts` (2 tests, plus the fimidara
+  `ensureLocalSourceMap` integration test) seeds a local cache entry
   for a `/tmp` folder that never exists while the upload is not marked
   ingested, so `ensureLocalSourceMap` tries to ingest it and fails with ENOENT.
   Not related to realtime work.
@@ -235,6 +237,35 @@ publishes, not duplicates or errors).
   stopping nodes sync too. Redis totals are the source and expire after 8
   days, so copying again is safe. Read with `getRealtimeUsage`; the usage page
   is phase 3.
+
+### Presence
+
+A room has presence when its rule sets `presence` (and not `broadcastOnly`)
+and the token grants `presence` on it. Both are required to announce yourself,
+to receive `presence.diff` frames and to get `presence` in `joined`.
+
+- Records live in a Redis hash per room (`roomPresence`), one per connection:
+  `{s: sub, i: info, st: state, t: ms}`. `info` always comes from the token;
+  clients only set `state` (`presence.set`, max 4 KiB, 5 per second per
+  connection with a burst of 10).
+- Members are grouped per user. A second tab is an `updates` entry with more
+  `connectionIds`, not a new join. A user's `state` is the most recently set
+  among their tabs. Leaves are per connection, with the user's remaining member
+  in `updates`.
+- Every change runs in one Lua script that also publishes the diff on the room
+  channel (`fimidx.presence.diff` envelope, no sequence), so diffs are ordered
+  with each other and published atomically with the change. Diffs are not
+  history and are never replayed; `joined.presence` is the snapshot, and a
+  rejoin replaces it.
+- The membership scripts (`leave`, dead-node cleanup, `release`) remove the
+  connection's presence and publish its leave diff, so a crashed node's members
+  disappear once its lease expires (`REALTIME_CONNECTION_LEASE_MS`). A node that
+  lost its lease re-announces its local presence after reconciling.
+- SDK: `room.presence` (sorted by `sub`, undefined without access),
+  `room.onPresence(cb)` and `room.setPresence(state)`, which is re-sent after a
+  reconnect.
+- Known gap: reducing a token's `presence` grant on refresh doesn't hide
+  existing presence until the member leaves the room.
 
 ### Sample app
 

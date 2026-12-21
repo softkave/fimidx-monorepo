@@ -221,8 +221,16 @@ export class RealtimeRoom<M extends RealtimeEventMap = RealtimeEventMap> {
   state: 'joining' | 'joined' | 'left' = 'joining';
   /** Latest known position, from `joined`, messages and cursors. */
   cursor?: RealtimeCursor;
+  /**
+   * Who is here, one entry per user across their tabs, sorted by `sub`.
+   * Undefined when presence isn't enabled for this room and token.
+   */
   presence?: RealtimePresenceMember[];
+  /** @internal The state to re-announce after a reconnect. */
+  localPresence?: Record<string, unknown>;
 
+  private readonly members = new Map<string, RealtimePresenceMember>();
+  private readonly presenceEvents = new Emitter<RealtimePresenceMember[]>();
   private readonly handlers = new Map<string, Emitter<RealtimeMessage>>();
   private readonly anyMessage = new Emitter<RealtimeMessage>();
   private readonly resync = new Emitter<RealtimeResyncEvent>();
@@ -274,6 +282,20 @@ export class RealtimeRoom<M extends RealtimeEventMap = RealtimeEventMap> {
 
   onJoined(handler: Listener<RealtimeRoom<M>>) {
     return this.joinedEvents.on(handler);
+  }
+
+  /** Called with the full member list whenever it changes. */
+  onPresence(handler: Listener<RealtimePresenceMember[]>) {
+    return this.presenceEvents.on(handler);
+  }
+
+  /**
+   * Sets this connection's presence state (replacing the previous one). It is
+   * re-announced after reconnects. Resolves once the server accepts it, or
+   * immediately when offline, since it is sent once the room is joined.
+   */
+  setPresence(state: Record<string, unknown>) {
+    return this.client._setPresence(this, state);
   }
 
   publish<K extends RealtimeEventName<M>>(
@@ -339,11 +361,47 @@ export class RealtimeRoom<M extends RealtimeEventMap = RealtimeEventMap> {
     this.state = 'joined';
     this.everJoined = true;
     this.cursor = {epoch: frame.epoch, seq: frame.seq};
-    this.presence = frame.presence;
+    this.members.clear();
+    for (const member of frame.presence ?? []) {
+      this.members.set(member.sub, member);
+    }
+    this.presence = frame.presence ? this.sortedMembers() : undefined;
+    this.presenceEvents.emit(this.presence ?? [], onError);
     this.joinedEvents.emit(this, onError);
     if (rejoined) {
       this.resync.emit({room: this.name, reason: 'reconnect'}, onError);
     }
+  }
+
+  /** @internal */
+  _presenceDiff(
+    frame: Extract<RealtimeServerFrame, {op: 'presence.diff'}>,
+    onError: (error: unknown) => void,
+  ) {
+    if (this.presence === undefined) return;
+    for (const leave of frame.leaves) {
+      const member = this.members.get(leave.sub);
+      if (!member) continue;
+      const connectionIds = member.connectionIds.filter(
+        id => id !== leave.connectionId,
+      );
+      if (connectionIds.length) {
+        this.members.set(leave.sub, {...member, connectionIds});
+      } else {
+        this.members.delete(leave.sub);
+      }
+    }
+    for (const member of [...frame.joins, ...frame.updates]) {
+      this.members.set(member.sub, member);
+    }
+    this.presence = this.sortedMembers();
+    this.presenceEvents.emit(this.presence, onError);
+  }
+
+  private sortedMembers() {
+    return [...this.members.values()].sort((a, b) =>
+      a.sub < b.sub ? -1 : a.sub > b.sub ? 1 : 0,
+    );
   }
 
   /** @internal */
@@ -359,6 +417,8 @@ export class RealtimeRoom<M extends RealtimeEventMap = RealtimeEventMap> {
   /** @internal */
   _left(event: RealtimeLeftEvent, onError: (error: unknown) => void) {
     this.state = 'left';
+    this.members.clear();
+    this.presence = undefined;
     this.leftEvents.emit(event, onError);
   }
 }
@@ -509,6 +569,34 @@ export class RealtimeClient {
       this.outbox.push(item);
       if (online) this.sendPublish(item);
     });
+  }
+
+  /** @internal */
+  _setPresence(room: AnyRoom, state: Record<string, unknown>) {
+    if (this.status === 'ended') return Promise.reject(this.endedError());
+    if (room.state === 'left') {
+      return Promise.reject(
+        new RealtimeRequestError('not_joined', 'Room was left', false),
+      );
+    }
+    room.localPresence = state;
+    if (this.status !== 'open' || room.state !== 'joined') {
+      return Promise.resolve();
+    }
+    return this.sendPresence(room);
+  }
+
+  private sendPresence(room: AnyRoom) {
+    const id = this.requestId('p');
+    if (!this.send({
+      op: 'presence.set',
+      id,
+      room: room.name,
+      state: room.localPresence ?? {},
+    })) {
+      return Promise.resolve();
+    }
+    return this.request(id).then(() => undefined);
   }
 
   /** @internal */
@@ -716,6 +804,9 @@ export class RealtimeClient {
         }
         if (!room || room.state === 'left') return;
         room._joined(frame, this.reportError);
+        if (room.localPresence && frame.presence) {
+          this.sendPresence(room).catch(this.reportError);
+        }
         this.flushOutbox(room.name);
         return;
       }
@@ -754,6 +845,9 @@ export class RealtimeClient {
           },
           this.reportError,
         );
+        return;
+      case 'presence.diff':
+        this.rooms.get(frame.room)?._presenceDiff(frame, this.reportError);
         return;
       case 'cursor':
         this.rooms.get(frame.room)?._cursor(frame.seq);

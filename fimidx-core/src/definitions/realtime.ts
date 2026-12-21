@@ -22,6 +22,12 @@ export const kRealtimeLimits = {
   maxRoomSegments: 16,
   maxGrants: 50,
   maxRoomsPerConnection: 100,
+  /** Serialized size cap of one connection's presence state. */
+  maxPresenceStateBytes: 4 * 1024,
+  /** `presence.set` frames per connection per second (burst of twice that). */
+  presenceSetsPerSec: 5,
+  /** Members returned in a `joined` frame or presence read. */
+  maxPresenceMembers: 1_000,
   maxPublishIdLength: 128,
   maxEventNameLength: 128,
   /** Publish IDs dedupe identical retries for this long. */

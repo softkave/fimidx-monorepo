@@ -39,6 +39,12 @@ import {
   renewRealtimeConnectionSlots,
 } from "fimidx-core/realtime/limits";
 import { RealtimeMembershipRegistry } from "fimidx-core/realtime/membership";
+import {
+  presenceDiffFromEnvelope,
+  readRealtimePresence,
+  setRealtimePresence,
+  type RealtimePresenceMember,
+} from "fimidx-core/realtime/presence";
 import type { RealtimePolicyCache } from "fimidx-core/realtime/policyCache";
 import {
   decodeRoomEnvelope,
@@ -78,6 +84,10 @@ interface Membership {
   pattern: string;
   /** Set once the membership has left, so a late Redis join is undone. */
   removed?: boolean;
+  /** The token and rule allow presence here: diffs are delivered and it's announced. */
+  presence: boolean;
+  /** Last state this connection set, restored if Redis loses its presence. */
+  presenceState?: Record<string, unknown>;
 }
 
 interface Identity {
@@ -98,6 +108,7 @@ interface Connection {
   rooms: Map<string, Membership>;
   nextIndex: number;
   publishBuckets: Map<string, LocalTokenBucket>;
+  presenceBucket?: LocalTokenBucket;
   bytesBucket: LocalTokenBucket;
   /** Rate-limit errors for dropped inbound frames are throttled to one per second. */
   lastBytesErrorAt: number;
@@ -834,7 +845,7 @@ export class RealtimeNode {
       case "auth.refresh":
         return this.refresh(conn, frame);
       case "presence.set":
-        return this.sendError(conn, kRealtimeErrorCodes.forbidden, "Presence is not enabled yet", frame.id, frame.room);
+        return this.setPresence(conn, frame);
       case "history":
         return this.sendError(conn, kRealtimeErrorCodes.historyUnavailable, "History is not enabled yet", frame.id, frame.room);
     }
@@ -856,6 +867,9 @@ export class RealtimeNode {
         roomIndex: existing.index,
         epoch: existing.epoch,
         seq: wm.seq,
+        ...(existing.presence
+          ? { presence: await readRealtimePresence(this.ctx, pid, frame.room) }
+          : {}),
       });
     }
 
@@ -898,9 +912,17 @@ export class RealtimeNode {
       epoch: "",
       buffer: [],
       pattern: decision.rule.pattern,
+      presence: authorizeRoomOp({
+        rules,
+        grants: identity.claims.grants,
+        room: frame.room,
+        op: "presence",
+        origin: conn.origin,
+      }).ok,
     };
     conn.rooms.set(frame.room, membership);
     let wm: { epoch: string; seq: string };
+    let presence: RealtimePresenceMember[] | undefined;
     try {
       await this.addLocalMember(pid, frame.room, membership);
       await this.membership.join({
@@ -909,9 +931,16 @@ export class RealtimeNode {
         connectionId: conn.id,
       });
       if (membership.removed) this.recordLeave(pid, membership, conn.id);
+      else if (membership.presence) {
+        await this.enterPresence(conn, membership);
+      }
+
       // Subscribed: anything published from here on is buffered, so the
       // watermark read below can't miss messages.
       wm = await getRoomWatermark(this.ctx, pid, frame.room);
+      if (membership.presence) {
+        presence = await readRealtimePresence(this.ctx, pid, frame.room);
+      }
     } catch (error) {
       if (conn.rooms.get(frame.room) === membership) {
         conn.rooms.delete(frame.room);
@@ -933,6 +962,7 @@ export class RealtimeNode {
       roomIndex: membership.index,
       epoch: wm.epoch,
       seq: wm.seq,
+      ...(presence ? { presence } : {}),
     });
     const buffered = membership.buffer ?? [];
     membership.buffer = null;
@@ -1110,6 +1140,63 @@ export class RealtimeNode {
     });
   }
 
+  // --- Presence ---
+
+  private async enterPresence(conn: Connection, membership: Membership) {
+    const { claims } = conn.identity!;
+    await setRealtimePresence(this.ctx, {
+      projectId: claims.pid,
+      room: membership.room,
+      connectionId: conn.id,
+      sub: claims.sub,
+      ...(claims.info ? { info: claims.info } : {}),
+      ...(membership.presenceState ? { state: membership.presenceState } : {}),
+    });
+  }
+
+  private async setPresence(
+    conn: Connection,
+    frame: Extract<RealtimeClientFrame, { op: "presence.set" }>
+  ) {
+    const membership = conn.rooms.get(frame.room);
+    if (!membership) {
+      return this.sendError(conn, kRealtimeErrorCodes.notJoined, "Join the room first", frame.id, frame.room);
+    }
+
+    if (!membership.presence) {
+      return this.sendError(conn, kRealtimeErrorCodes.forbidden, "Presence is not enabled for this room", frame.id, frame.room);
+    }
+
+    if (Buffer.byteLength(JSON.stringify(frame.state)) > kRealtimeLimits.maxPresenceStateBytes) {
+      return this.sendError(conn, kRealtimeErrorCodes.payloadTooLarge, `Presence state exceeds ${kRealtimeLimits.maxPresenceStateBytes} bytes`, frame.id, frame.room);
+    }
+
+    conn.presenceBucket ??= new LocalTokenBucket(
+      kRealtimeLimits.presenceSetsPerSec,
+      kRealtimeLimits.presenceSetsPerSec * 2
+    );
+    const allowed = conn.presenceBucket.consume();
+    if (!allowed.allowed) {
+      this.metrics.inc("realtime_rate_limited_total", { scope: "connection_presence" });
+      return this.sendError(conn, kRealtimeErrorCodes.rateLimited, "Updating presence too fast", frame.id, frame.room, allowed.retryAfterMs);
+    }
+
+    membership.presenceState = frame.state;
+    await this.enterPresence(conn, membership);
+    this.metrics.inc("realtime_presence_updates_total");
+    if (frame.id) this.send(conn, { op: "ack", id: frame.id });
+  }
+
+  /** Re-announces every local presence, e.g. after Redis lost this node's records. */
+  private async restorePresence() {
+    for (const local of this.localRooms.values()) {
+      for (const member of local.members) {
+        if (!member.presence || member.removed || member.conn.state !== "authenticated") continue;
+        await this.enterPresence(member.conn, member);
+      }
+    }
+  }
+
   // --- Rechecks and control ---
 
   private recheckAll(reason: string) {
@@ -1174,9 +1261,23 @@ export class RealtimeNode {
     const envelope = decodeRoomEnvelope(message);
     if (!envelope) return;
 
+    const diff = presenceDiffFromEnvelope(envelope);
+    let diffJson: string | undefined;
     let messageJson: string | undefined;
     let cursorJson: string | undefined;
     for (const member of local.members) {
+      if (diff) {
+        if (!member.presence) continue;
+        if (member.buffer) {
+          member.buffer.push(envelope);
+          continue;
+        }
+
+        diffJson ??= encodeServerFrame({ op: "presence.diff", room: local.room, ...diff });
+        this.sendRaw(member.conn, diffJson);
+        continue;
+      }
+
       if (member.buffer) {
         member.buffer.push(envelope);
         continue;
@@ -1204,6 +1305,12 @@ export class RealtimeNode {
   }
 
   private deliver(member: Membership & { conn: Connection }, envelope: RealtimeRoomEnvelope) {
+    const diff = presenceDiffFromEnvelope(envelope);
+    if (diff) {
+      if (!member.presence) return;
+      return this.send(member.conn, { op: "presence.diff", room: member.room, ...diff });
+    }
+
     if (envelope.e && envelope.e !== member.epoch) {
       member.epoch = envelope.e;
       return this.send(member.conn, { op: "resync_required", room: member.room, reason: "epoch" });
@@ -1328,6 +1435,7 @@ export class RealtimeNode {
         this.membershipDirty = false;
         const result = await this.membership.reconcile(this.currentMemberships());
         this.metrics.inc("realtime_membership_repairs_total", {}, result.added + result.removed);
+        await this.restorePresence();
       }
 
       const cleaned = await this.membership.cleanupDeadNodes();

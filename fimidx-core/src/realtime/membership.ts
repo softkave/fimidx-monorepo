@@ -1,4 +1,5 @@
 import type { Redis } from "ioredis";
+import { kPresenceLuaHelpers } from "./presence.js";
 import { matchRoomPattern } from "./rooms.js";
 import type { RealtimeRedisKeys } from "./redisKeys.js";
 
@@ -12,8 +13,13 @@ if redis.call("HSETNX", KEYS[1], ARGV[1], ARGV[2]) == 0 then return -1 end
 redis.call("HSET", KEYS[2], ARGV[3], ARGV[4])
 return redis.call("HINCRBY", KEYS[3], ARGV[5], 1)`;
 
-/** Reverses a join. Returns the remaining count, or -1 if not a member. */
-const kLeaveScript = `
+/**
+ * Reverses a join, including the connection's presence (with a leave diff).
+ * KEYS: 1 members, 2 node memberships, 3 room counts, 4 presence, 5 channel.
+ * Returns the remaining count, or -1 if not a member.
+ */
+const kLeaveScript = `${kPresenceLuaHelpers}
+presenceRemove(KEYS[4], KEYS[5], ARGV[1], ARGV[4])
 if redis.call("HDEL", KEYS[1], ARGV[1]) == 0 then
   redis.call("HDEL", KEYS[2], ARGV[2])
   return -1
@@ -27,15 +33,17 @@ return n`;
  * Removes every membership a node recorded, but only while its lease is
  * missing (ARGV[2] = "1" skips that check for a node releasing itself). A
  * record is only removed if it still belongs to that node. Returns the number
- * removed, or -1 if the node is alive.
+ * removed, or -1 if the node is alive. ARGV[3] is the current time in ms,
+ * stamped on the leave diffs published for removed presence.
  */
-const kCleanupScript = `
+const kCleanupScript = `${kPresenceLuaHelpers}
 if ARGV[2] ~= "1" and redis.call("EXISTS", KEYS[1]) == 1 then return -1 end
 local entries = redis.call("HGETALL", KEYS[2])
 local removed = 0
 for i = 2, #entries, 2 do
   local v = cjson.decode(entries[i])
   if redis.call("HGET", v.m, v.i) == ARGV[1] then
+    if v.pr then presenceRemove(v.pr, v.ch, v.i, ARGV[3]) end
     redis.call("HDEL", v.m, v.i)
     local n = redis.call("HINCRBY", v.c, v.r, -1)
     if n <= 0 then redis.call("HDEL", v.c, v.r) end
@@ -61,6 +69,9 @@ interface StoredRecord {
   r: string;
   i: string;
   p: string;
+  /** Presence hash and room channel, so cleanup can publish leave diffs. */
+  pr: string;
+  ch: string;
 }
 
 /**
@@ -118,6 +129,8 @@ export class RealtimeMembershipRegistry {
       r: room,
       i: connectionId,
       p: projectId,
+      pr: this.keys.roomPresence(projectId, room),
+      ch: this.keys.roomChannel(projectId, room),
     };
     return Number(
       await this.redis.eval(
@@ -140,13 +153,16 @@ export class RealtimeMembershipRegistry {
     return Number(
       await this.redis.eval(
         kLeaveScript,
-        3,
+        5,
         this.keys.roomMembers(projectId, room),
         this.keys.nodeMemberships(this.nodeId),
         this.keys.projectRoomCounts(projectId),
+        this.keys.roomPresence(projectId, room),
+        this.keys.roomChannel(projectId, room),
         connectionId,
         this.field(record),
         room,
+        String(Date.now()),
       ),
     );
   }
@@ -187,6 +203,7 @@ export class RealtimeMembershipRegistry {
       this.keys.nodes(),
       this.nodeId,
       "1",
+      String(Date.now()),
     );
   }
 
@@ -217,6 +234,7 @@ export class RealtimeMembershipRegistry {
         this.keys.nodes(),
         nodeId,
         "0",
+        String(Date.now()),
       ),
     );
   }

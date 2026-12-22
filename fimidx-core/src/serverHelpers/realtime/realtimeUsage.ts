@@ -1,4 +1,4 @@
-import { randomUUID } from "crypto";
+import { v7 as uuidv7 } from "uuid";
 import { type IObj, kObjTags } from "../../definitions/obj.js";
 import { kByTypes } from "../../definitions/other.js";
 import type { IRealtimeUsageDayResponse } from "../../definitions/realtimeApi.js";
@@ -56,7 +56,7 @@ export async function syncRealtimeUsageToStore(params: {
   if (params.lockMs) {
     const acquired = await ctx.redis.set(
       ctx.keys.usageSyncLock(),
-      randomUUID(),
+      uuidv7(),
       "PX",
       params.lockMs,
       "NX",

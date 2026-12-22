@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { v7 as uuidv7 } from "uuid";
 import type { Redis } from "ioredis";
 import uWS from "uWebSockets.js";
 import {
@@ -548,7 +548,7 @@ export class RealtimeNode {
     }
 
     const conn: Connection = {
-      id: `c_${randomUUID()}`,
+      id: `c_${uuidv7()}`,
       ip,
       origin,
       state: "pending",

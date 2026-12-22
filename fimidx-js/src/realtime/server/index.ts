@@ -2,10 +2,10 @@ import {
   createPrivateKey,
   createPublicKey,
   generateKeyPairSync,
-  randomUUID,
   sign,
   type KeyObject,
 } from 'node:crypto';
+import {v7 as uuidv7} from 'uuid';
 import {
   defaultRealtimeIssuer,
   kRealtimeAudience,
@@ -183,7 +183,7 @@ export function mintRealtimeToken(
     pid: key.projectId,
     iat,
     exp: iat + ttlSec,
-    jti: claims.jti ?? randomUUID(),
+    jti: claims.jti ?? uuidv7(),
     grants: claims.grants,
     ...(claims.info ? {info: claims.info} : {}),
     ...(claims.meta ? {meta: claims.meta} : {}),

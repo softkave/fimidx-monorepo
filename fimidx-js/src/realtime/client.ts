@@ -1,3 +1,4 @@
+import {v7 as uuidv7} from 'uuid';
 import type {
   RealtimeEventData,
   RealtimeEventMap,
@@ -188,11 +189,6 @@ const kDefaultQueue: Required<RealtimeQueueOptions> = {
   maxAgeMs: 60_000,
 };
 
-function randomId() {
-  const crypto = (globalThis as {crypto?: {randomUUID?: () => string}}).crypto;
-  if (crypto?.randomUUID) return crypto.randomUUID();
-  return `${Date.now().toString(36)}${Math.random().toString(36).slice(2)}`;
-}
 
 function byteLength(value: unknown) {
   return new TextEncoder().encode(JSON.stringify(value ?? null)).length;
@@ -549,7 +545,7 @@ export class RealtimeClient {
 
     const frame: Extract<RealtimeClientFrame, {op: 'publish'}> = {
       op: 'publish',
-      id: options.id ?? randomId(),
+      id: options.id ?? uuidv7(),
       room: room.name,
       event,
       data,

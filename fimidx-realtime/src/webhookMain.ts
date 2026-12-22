@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { v7 as uuidv7 } from "uuid";
 import http from "node:http";
 import { getRedisConfig } from "fimidx-core/common/serviceConfig";
 import { closeMongoConnection } from "fimidx-core/db/fimidx.mongo";
@@ -13,7 +13,7 @@ import { RealtimeWebhookWorker } from "./webhooks/worker.js";
  * nodes; they share the work through a Redis consumer group. Needs Mongo
  * (rule targets) and Redis only.
  */
-const consumer = `w_${randomUUID()}`;
+const consumer = `w_${uuidv7()}`;
 const logger = createConsoleLogger({ service: "fimidx-realtime-webhooks", consumer });
 const redis = createRedisClient({ name: `realtime-webhooks-${consumer}` });
 await waitForRedisReady(redis, 10_000);

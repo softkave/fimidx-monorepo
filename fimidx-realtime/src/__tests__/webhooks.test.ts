@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { v7 as uuidv7 } from "uuid";
 import http from "node:http";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { kCallbackFimidxHeaders } from "fimidx-core/definitions/callback";
@@ -54,7 +54,7 @@ async function startReceiver(respond: (n: number) => number = () => 200) {
   const port = (server.address() as { port: number }).port;
   return {
     received,
-    url: (path = `/${randomUUID()}`) => `http://127.0.0.1:${port}${path}`,
+    url: (path = `/${uuidv7()}`) => `http://127.0.0.1:${port}${path}`,
     events: () => received.flatMap((r) => r.body.events),
     close: () => new Promise<void>((resolve) => server.close(() => resolve())),
   };
@@ -113,7 +113,7 @@ describe("realtime webhooks", () => {
       redis: redis.redis,
       keys: redis.keys,
       logger: silentLogger,
-      consumer: `w_${randomUUID()}`,
+      consumer: `w_${uuidv7()}`,
       loadTarget: (projectId, ruleId) => getRealtimeWebhookTarget({ projectId, ruleId }),
       allowPrivateHosts: true,
       targetTtlMs: 0,

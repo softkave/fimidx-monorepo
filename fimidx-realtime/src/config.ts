@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { v7 as uuidv7 } from "uuid";
 import { kRealtimeLimits } from "fimidx-core/definitions/realtime";
 import { kRealtimeConnectionLeaseMs } from "fimidx-core/realtime/limits";
 import { z } from "zod";
@@ -62,7 +62,7 @@ export function getRealtimeNodeConfig(
   const parsed = envSchema.parse(env);
   return {
     /** Unique per process start; used for leases and membership fencing. */
-    nodeId: overrides.nodeId ?? `n_${randomUUID()}`,
+    nodeId: overrides.nodeId ?? `n_${uuidv7()}`,
     host: parsed.REALTIME_HOST,
     port: parsed.REALTIME_PORT,
     adminPort: parsed.REALTIME_ADMIN_PORT,

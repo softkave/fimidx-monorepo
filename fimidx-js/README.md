@@ -155,15 +155,32 @@ await uploadSourceMaps({
 Realtime connections authenticate with short-lived Ed25519 tokens that your
 backend signs locally. fimidx stores only the public key.
 
-1. Create a key pair once and register the public key with fimidx. Keep the
-   private key in your server's secrets.
+1. Create a key pair and register the public key with fimidx. Keep the
+   private key in your server's secrets. The CLI does both, using a client
+   token with `realtime:configure`; the pair is generated locally and only the
+   public key is sent:
+
+```bash
+FIMIDX_CLIENT_TOKEN=... FIMIDX_PROJECT_ID=... \
+  npx fimidx realtime keys create --name prod-2026-12 --env-file .env.local
+```
+
+   Or from code:
 
 ```ts
-import {generateRealtimeKeyPair} from 'fimidx/realtime/server';
+import {FimidxEndpoints} from 'fimidx';
+import {createRealtimeKey} from 'fimidx/realtime/server';
 
-const {publicKey, privateKey} = generateRealtimeKeyPair();
-// Register publicKey in fimidx; note the returned kid.
+const fimidx = new FimidxEndpoints({authToken: process.env.FIMIDX_CLIENT_TOKEN});
+const {key, privateKey} = await createRealtimeKey(fimidx, {
+  projectId,
+  name: 'prod-2026-12',
+});
+// key.kid goes in FIMIDX_REALTIME_KID, privateKey in FIMIDX_REALTIME_PRIVATE_KEY.
 ```
+
+   `generateRealtimeKeyPair()` returns a pair without registering it, if you'd
+   rather paste the public key into the dashboard.
 
 2. Expose a token route that runs your own access check and returns grants:
 
@@ -327,6 +344,33 @@ npx fimidx source-maps upload \
 | `--fimidara-url` | no | fimidara API base URL for the file upload |
 
 Print the CLI version with `-V` / `--cli-version` (not `--version`, which is reserved for the release id).
+
+### Realtime keys
+
+Manage realtime signing keys with a client token that has `realtime:configure`.
+`--client-token`, `--project-id` and `--server-url` can also come from
+`FIMIDX_CLIENT_TOKEN`, `FIMIDX_PROJECT_ID` and `FIMIDX_SERVER_URL`, which keeps
+the token out of shell history.
+
+```bash
+npx fimidx realtime keys create --name prod-2026-12 --env-file .env.local
+npx fimidx realtime keys list
+npx fimidx realtime keys disable <kid-or-id>
+npx fimidx realtime keys enable <kid-or-id>
+npx fimidx realtime keys delete <kid-or-id>
+```
+
+- `create` generates the key pair locally and uploads only the public key.
+  With `--env-file` it sets `FIMIDX_REALTIME_KID` and
+  `FIMIDX_REALTIME_PRIVATE_KEY` in that file (other lines are kept, and the
+  file is made readable only by you). Without it, both are printed to stdout as
+  `NAME=value` lines. Also takes `--allowed-origin <origin...>`,
+  `--allow-no-origin` and `--issuer`.
+- `disable` stops accepting the key's tokens and closes its connections.
+  `delete` refuses an active key unless you pass `--force`.
+
+To rotate: `create` a new key, deploy your app with it, wait for old tokens to
+expire (at most 15 minutes), then `disable` and `delete` the old one.
 
 ## Links
 

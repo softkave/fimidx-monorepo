@@ -1,6 +1,16 @@
+import { execFile } from "node:child_process";
+import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
 import { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import { FimidxEndpoints } from "fimidx";
+import {
+  createRealtimeKey,
+  getRealtimePublicKey,
+} from "fimidx/realtime/server";
 import { kFimidxPermissions } from "fimidx-core/definitions/permission";
 import { encodeClientTokenJWT } from "fimidx-core/serverHelpers/clientToken/encodeClientTokenJWT";
 import { NextRequest } from "next/server";
@@ -63,10 +73,9 @@ function serveRoutes() {
   });
 }
 
-async function sdkFor(
+async function jwtFor(
   clientToken: { id: string; groupId: string },
   projectId: string,
-  baseURL: string,
 ) {
   const { token } = await encodeClientTokenJWT({
     id: clientToken.id,
@@ -74,8 +83,24 @@ async function sdkFor(
     projectId,
     args: { id: clientToken.id },
   });
-  return new FimidxEndpoints({ authToken: token, serverURL: baseURL });
+  return token;
 }
+
+async function sdkFor(
+  clientToken: { id: string; groupId: string },
+  projectId: string,
+  baseURL: string,
+) {
+  return new FimidxEndpoints({
+    authToken: await jwtFor(clientToken, projectId),
+    serverURL: baseURL,
+  });
+}
+
+const pExecFile = promisify(execFile);
+const cliPath = fileURLToPath(
+  new URL("../../../../../../../fimidx-js/build/cli.js", import.meta.url),
+);
 
 describe("generated realtime SDK against the route handlers", () => {
   let server: Server;
@@ -85,8 +110,10 @@ describe("generated realtime SDK against the route handlers", () => {
   let admin: FimidxEndpoints;
   let reader: FimidxEndpoints;
 
+  let org: Awaited<ReturnType<typeof seedRealtimeTestOrg>>;
+
   beforeAll(async () => {
-    const org = await seedRealtimeTestOrg();
+    org = await seedRealtimeTestOrg();
     ({ projectA, projectB } = org);
     server = serveRoutes();
     await new Promise<void>((resolve) =>
@@ -175,6 +202,85 @@ describe("generated realtime SDK against the route handlers", () => {
       [],
     );
   });
+
+  it("createRealtimeKey registers only the public key", async () => {
+    const { key, privateKey } = await createRealtimeKey(admin, {
+      projectId: projectA,
+      name: "sdk-created",
+    });
+    const { keys } = await admin.realtime.getRealtimeKeys({
+      projectId: projectA,
+    });
+    const stored = keys.find((k) => k.id === key.id);
+    expect(stored?.publicKey).toBe(getRealtimePublicKey(privateKey));
+    expect(JSON.stringify(keys)).not.toContain(privateKey);
+    await admin.realtime.deleteRealtimeKey({
+      projectId: projectA,
+      keyId: key.id,
+    });
+  });
+
+  it("manages keys with the fimidx CLI", async () => {
+    const env = {
+      ...process.env,
+      FIMIDX_CLIENT_TOKEN: await jwtFor(
+        await org.token([kFimidxPermissions.realtime.configure]),
+        projectA,
+      ),
+      FIMIDX_PROJECT_ID: projectA,
+      FIMIDX_SERVER_URL: baseURL,
+    };
+    const cli = (...args: string[]) =>
+      pExecFile(process.execPath, [cliPath, "realtime", "keys", ...args], {
+        env,
+      });
+    const dir = await mkdtemp(path.join(tmpdir(), "fimidx-keys-cli-"));
+    try {
+      const envFile = path.join(dir, ".env.local");
+      await writeFile(envFile, 'OTHER="kept"\nFIMIDX_REALTIME_KID="old"\n');
+      const created = await cli("create", "--name", "cli", "--env-file", envFile);
+      const written = await readFile(envFile, "utf-8");
+      const kid = written.match(/^FIMIDX_REALTIME_KID="(.+)"$/m)?.[1];
+      const privateKey = written.match(
+        /^FIMIDX_REALTIME_PRIVATE_KEY="(.+)"$/m,
+      )?.[1];
+      expect(written).toContain('OTHER="kept"');
+      expect(written).not.toContain('"old"');
+      expect(created.stdout).not.toContain(privateKey);
+      expect((await stat(envFile)).mode & 0o777).toBe(0o600);
+
+      const { keys } = await admin.realtime.getRealtimeKeys({
+        projectId: projectA,
+      });
+      const stored = keys.find((k) => k.kid === kid);
+      expect(stored).toMatchObject({ name: "cli", status: "active" });
+      expect(stored?.publicKey).toBe(getRealtimePublicKey(privateKey!));
+
+      expect((await cli("list")).stdout).toContain(`${kid}  active`);
+      await expect(cli("delete", kid!)).rejects.toMatchObject({
+        stderr: expect.stringContaining("is active"),
+      });
+      expect((await cli("disable", kid!)).stdout).toContain("disabled");
+      expect((await cli("delete", stored!.id)).stdout).toContain(
+        `Deleted key ${kid}`,
+      );
+      expect(
+        (
+          await admin.realtime.getRealtimeKeys({ projectId: projectA })
+        ).keys.some((k) => k.kid === kid),
+      ).toBe(false);
+
+      const printed = await cli("create", "--name", "printed");
+      expect(printed.stdout).toMatch(
+        /^FIMIDX_REALTIME_KID=\S+\nFIMIDX_REALTIME_PRIVATE_KEY=\S+\n$/,
+      );
+      await expect(cli("list", "--project-id", projectB)).rejects.toMatchObject(
+        { code: 1 },
+      );
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  }, 60_000);
 
   it("surfaces HTTP errors from the API", async () => {
     await expect(

@@ -60,7 +60,12 @@ What to take from it:
   200 in flight. Clients that reconnect together after a restart are limited by
   `REALTIME_UPGRADES_PER_IP_PER_10S` and `REALTIME_MAX_UNAUTHENTICATED_PER_NODE`
   (see the limits table in realtime.md), so a proxy that hides client IPs needs
-  `REALTIME_TRUST_PROXY=true` or these will refuse real users.
+  `REALTIME_TRUST_PROXY=true` or these will refuse real users. Set
+  `REALTIME_TRUSTED_PROXY_HOPS` to the number of proxies that append to
+  `X-Forwarded-For` (2 for Cloudflare then fimiproxy); the node reads the client
+  that many entries from the right, so client-supplied entries are ignored.
+  Clients that reach fimiproxy without going through Cloudflare can still pick
+  their address unless the origin only accepts Cloudflare IPs.
 - Nothing was dropped at any rate tested. The node never reordered or lost a
   message, and the load test fails if any delivery is missing.
 

@@ -15,6 +15,8 @@ npm install fimidx
 | `fimidx` / `fimidx/indexIsomorphic` | Default. Loggers + endpoints (Node and browser). |
 | `fimidx/indexNode` | Node-only APIs such as `uploadSourceMaps`. |
 | `fimidx/indexBrowser` | Same as isomorphic; explicit browser entry. |
+| `fimidx/realtime` | Realtime protocol types, close codes and the socket client (browser and Node). |
+| `fimidx/realtime/server` | Server-only: realtime token signing and the Next.js token route. |
 
 Default API base URL: `https://dx.fimidara.com/api`.
 
@@ -147,6 +149,159 @@ await uploadSourceMaps({
   // fimidaraUrl: 'https://api.fimidara.com',
 });
 ```
+
+## Realtime tokens (server)
+
+Realtime connections authenticate with short-lived Ed25519 tokens that your
+backend signs locally. fimidx stores only the public key.
+
+1. Create a key pair once and register the public key with fimidx. Keep the
+   private key in your server's secrets.
+
+```ts
+import {generateRealtimeKeyPair} from 'fimidx/realtime/server';
+
+const {publicKey, privateKey} = generateRealtimeKeyPair();
+// Register publicKey in fimidx; note the returned kid.
+```
+
+2. Expose a token route that runs your own access check and returns grants:
+
+```ts
+// app/api/realtime/token/route.ts
+import {createRealtimeTokenRoute} from 'fimidx/realtime/server';
+
+export const POST = createRealtimeTokenRoute({
+  key: {
+    privateKey: process.env.FIMIDX_REALTIME_PRIVATE_KEY!,
+    kid: process.env.FIMIDX_REALTIME_KID!,
+    projectId: process.env.FIMIDX_PROJECT_ID!,
+  },
+  async authorize(request, body) {
+    const user = await getSignedInUser(request);
+    if (!user) return new Response('Sign in', {status: 401});
+    const {postId} = body as {postId: string};
+    if (!(await canReadPost(user, postId))) return null; // 403
+    return {
+      sub: user.id,
+      info: {name: user.name},
+      grants: [{room: `post:${postId}`, ops: ['subscribe', 'presence']}],
+    };
+  },
+});
+```
+
+The route responds with `{token, expiresAt}` and `Cache-Control: no-store`.
+Tokens last 10 minutes by default (`ttlSec`, at most 15 minutes). Use
+`mintRealtimeToken(key, claims)` directly outside Next.js. Room grants are
+colon-delimited patterns where `*` matches exactly one segment.
+
+## Realtime client
+
+The client fetches a token from your route, keeps the socket open, rejoins
+rooms after reconnecting and refreshes the token before it expires.
+
+```ts
+import {createRealtimeClient, defineRealtimeEvents} from 'fimidx/realtime';
+import {z} from 'zod';
+
+const postEvents = defineRealtimeEvents({
+  'comment.added': z.object({commentId: z.string()}),
+});
+
+const client = createRealtimeClient({
+  url: 'wss://realtime.example.com',
+  async getToken() {
+    const res = await fetch('/api/realtime/token', {
+      method: 'POST',
+      body: JSON.stringify({postId}),
+    });
+    if (res.status === 401 || res.status === 403) return null; // stop
+    if (!res.ok) throw new Error(`token: ${res.status}`); // retried
+    return (await res.json()).token;
+  },
+});
+
+const room = client.room(`post:${postId}`, {events: postEvents});
+room.on('comment.added', ({commentId}) => refetchComment(commentId));
+room.onResync(() => refetchComments()); // messages may have been missed
+await room.publish('comment.added', {commentId}, {queue: true});
+```
+
+Events are validated with any schema that has `parse` (zod works); invalid
+payloads are dropped on receipt (and reported to `onError`) and rejected on
+publish.
+
+Connection behavior:
+
+- `client.status` is `idle`, `connecting`, `open`, `reconnecting` or `ended`;
+  subscribe with `onStatus`. `whenOpen()` waits for the next open.
+- Dropped connections retry with jittered exponential backoff
+  (`reconnect: {initialDelayMs, maxDelayMs, maxAttempts}`). Rate-limit closes
+  wait `rateLimitedDelayMs` first.
+- Revocation, kicks, bad tokens and disabled keys end the client
+  (`client.endReason`) instead of retrying. So does `getToken` returning
+  `null`. A thrown error counts as a failed attempt.
+- An expired token reconnects immediately with a fresh one.
+- `publish` rejects with a `RealtimeRequestError` (`code`, `retryable`,
+  `retryAfterMs`). Offline publishes reject with `offline` unless `queue: true`,
+  which holds them (`queue: {maxMessages, maxBytes, maxAgeMs}`) and resends
+  them with the same ID so the server can deduplicate. Queued publishes are
+  dropped with `identity_changed` if the next token is for another user.
+- `ephemeral: true` events aren't sequenced or stored; `echo: true` also
+  delivers to the sender.
+
+In Node before 22, pass a WebSocket implementation: `WebSocket: (await
+import('ws')).default`.
+
+## Realtime from your server
+
+Use a client token with the `realtime:*` permissions you need. Each room
+still needs a matching rule.
+
+```ts
+import {FimidxEndpoints} from 'fimidx';
+
+const fimidx = new FimidxEndpoints({
+  authToken: process.env.FIMIDX_CLIENT_TOKEN,
+});
+
+// realtime:publish. One result per room; `toUsers` targets `user:<sub>` rooms.
+const {results} = await fimidx.realtime.publish({
+  projectId,
+  messages: [
+    {
+      room: `post:${postId}`,
+      event: 'server.saved',
+      data: {revision},
+      id: saveId,
+    },
+    {toUsers: [authorId], event: 'server.notify', data: {postId}},
+  ],
+});
+
+// realtime:read
+const {rooms, cursor} = await fimidx.realtime.getRooms({
+  projectId,
+  pattern: 'post:*',
+});
+
+// realtime:kick. Kick drops current connections; revoke also blocks the token.
+await fimidx.realtime.kick({
+  projectId,
+  sub: userId,
+  room: `post:${postId}`,
+  code: 4501,
+});
+await fimidx.realtime.revoke({projectId, sub: userId, roomPattern: 'post:*'});
+```
+
+Keys and rules (`realtime:configure`) are managed with `addRealtimeKey`,
+`getRealtimeKeys`, `updateRealtimeKey`, `deleteRealtimeKey` and the matching
+`*RealtimeRule` methods.
+
+Run `npm run verify:pack` before publishing; it installs the packed tarball
+into a scratch app and checks the Node, browser and TypeScript entry points.
 
 ## CLI
 

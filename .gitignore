@@ -51,6 +51,7 @@ dist
 
 # env files
 .env*
+!.env.example
 
 # local mongo
 local-mongo/

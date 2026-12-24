@@ -1,0 +1,28 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`realtime v1 protocol > freezes the frame examples > client 1`] = `
+{
+  "auth": "{"op":"auth","token":"<connection-jwt>"}",
+  "auth.refresh": "{"op":"auth.refresh","id":"r1","token":"<connection-jwt>"}",
+  "history": "{"op":"history","id":"h1","room":"post:123:comments","before":"41","limit":20}",
+  "join": "{"op":"join","id":"j1","room":"post:123:comments","resumeFrom":{"epoch":"e01J9Z","seq":"41"}}",
+  "leave": "{"op":"leave","id":"l1","room":"post:123:comments"}",
+  "presence.set": "{"op":"presence.set","room":"post:123:comments","state":{"typing":true}}",
+  "publish": "{"op":"publish","id":"pub_01J9Z8Q4","room":"post:123:comments","event":"comment.created","data":{"commentId":"c9","text":"Nice"}}",
+}
+`;
+
+exports[`realtime v1 protocol > freezes the frame examples > server 1`] = `
+{
+  "ack": "{"op":"ack","id":"pub_01J9Z8Q4","seq":"42"}",
+  "authenticated": "{"op":"authenticated","connectionId":"c_01J9Z8Q4","expiresAt":1767225600000}",
+  "cursor": "{"op":"cursor","room":"post:123:comments","seq":"42"}",
+  "error": "{"op":"error","id":"pub_01J9Z8Q4","code":"rate_limited","message":"Slow down","retryable":true,"room":"post:123:comments"}",
+  "history": "{"op":"history","id":"h1","room":"post:123:comments","items":[{"seq":"40","event":"comment.created","data":{"commentId":"c8"},"from":{"server":true},"at":1767225000000}],"hasMore":false}",
+  "joined": "{"op":"joined","id":"j1","room":"post:123:comments","roomIndex":0,"epoch":"e01J9Z","seq":"41","presence":[{"sub":"user_1","connectionIds":["c_01J9Z8Q4"],"info":{"name":"Ada","color":"#e11d48"},"state":{"typing":false}}]}",
+  "left": "{"op":"left","room":"post:123:comments","code":4403,"reason":"revoked"}",
+  "message": "{"op":"message","room":"post:123:comments","event":"comment.created","data":{"commentId":"c9","text":"Nice"},"seq":"42","from":{"sub":"user_1","connectionId":"c_01J9Z8Q4","info":{"name":"Ada"}}}",
+  "presence.diff": "{"op":"presence.diff","room":"post:123:comments","joins":[{"sub":"user_2","connectionIds":["c_2"]}],"leaves":[{"sub":"user_3","connectionId":"c_3"}],"updates":[{"sub":"user_1","connectionIds":["c_01J9Z8Q4"],"state":{"typing":true}}]}",
+  "resync_required": "{"op":"resync_required","room":"post:123:comments","reason":"gap"}",
+}
+`;

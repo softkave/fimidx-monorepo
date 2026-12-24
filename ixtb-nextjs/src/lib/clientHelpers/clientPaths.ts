@@ -96,6 +96,18 @@ export const kClientPaths = {
           new: (orgId: string, projectId: string) =>
             `/app/orgs/${orgId}/projects/${projectId}/callbacks/new`,
         },
+        realtime: {
+          index: (orgId: string, projectId: string) =>
+            `/app/orgs/${orgId}/projects/${projectId}/realtime/keys`,
+          keys: (orgId: string, projectId: string) =>
+            `/app/orgs/${orgId}/projects/${projectId}/realtime/keys`,
+          rules: (orgId: string, projectId: string) =>
+            `/app/orgs/${orgId}/projects/${projectId}/realtime/rules`,
+          rooms: (orgId: string, projectId: string) =>
+            `/app/orgs/${orgId}/projects/${projectId}/realtime/rooms`,
+          usage: (orgId: string, projectId: string) =>
+            `/app/orgs/${orgId}/projects/${projectId}/realtime/usage`,
+        },
       },
     },
     myRequests: "/app/my-requests",

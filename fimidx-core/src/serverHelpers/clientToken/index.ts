@@ -1,5 +1,6 @@
 export { addClientToken } from "./addClientToken.js";
 export { addClientTokenPermissions } from "./addClientTokenPermissions.js";
+export { authenticateClientTokenJWT } from "./authenticateClientTokenJWT.js";
 export { checkClientTokenPermissions } from "./checkClientTokenPermissions.js";
 export { deleteClientTokens } from "./deleteClientTokens.js";
 export { encodeClientTokenJWT } from "./encodeClientTokenJWT.js";

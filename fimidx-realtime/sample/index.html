@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>fimidx realtime sample</title>
+    <style>
+      body { font: 14px/1.4 system-ui, sans-serif; max-width: 640px; margin: 2rem auto; }
+      form { display: flex; gap: 0.5rem; margin-bottom: 1rem; }
+      input { flex: 1; padding: 0.4rem; }
+      #log { border: 1px solid #ccc; height: 320px; overflow-y: auto; padding: 0.5rem; }
+      #log p { margin: 0.2rem 0; }
+      .system { color: #777; }
+    </style>
+  </head>
+  <body>
+    <h1>Realtime chat</h1>
+    <form id="join">
+      <input id="name" placeholder="Your name" pattern="[A-Za-z0-9_-]{1,32}" required />
+      <input id="room" placeholder="Room" value="lobby" pattern="[a-z0-9-]{1,40}" required />
+      <button>Join</button>
+    </form>
+    <p>Status: <strong id="status">idle</strong></p>
+    <div id="log"></div>
+    <form id="send">
+      <input id="text" placeholder="Say something" maxlength="500" disabled />
+      <button disabled>Send</button>
+    </form>
+    <script type="module">
+      import { createRealtimeClient, defineRealtimeEvents } from "/sdk/index.js";
+
+      const chatEvents = defineRealtimeEvents({
+        "chat.message": {
+          parse(data) {
+            if (typeof data?.text !== "string") throw new Error("bad message");
+            return { text: data.text };
+          },
+        },
+      });
+
+      const $ = (id) => document.getElementById(id);
+      const log = (text, system = false) => {
+        const p = document.createElement("p");
+        p.textContent = text;
+        if (system) p.className = "system";
+        $("log").append(p);
+        $("log").scrollTop = $("log").scrollHeight;
+      };
+
+      const { realtimeUrl } = await (await fetch("/config.json")).json();
+      let client;
+
+      $("join").addEventListener("submit", (event) => {
+        event.preventDefault();
+        client?.close();
+        const name = $("name").value;
+        const roomName = $("room").value;
+
+        client = createRealtimeClient({
+          url: realtimeUrl,
+          getToken: async () => {
+            const res = await fetch("/api/realtime-token", {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({ name, room: roomName }),
+            });
+            if (res.status === 403) return null;
+            if (!res.ok) throw new Error(`token request failed: ${res.status}`);
+            return (await res.json()).token;
+          },
+          onError: (error) => log(`error: ${error.message}`, true),
+        });
+        client.onStatus((status) => {
+          $("status").textContent =
+            status === "ended" ? `ended (${client.endReason?.reason ?? "closed"})` : status;
+          const open = status === "open";
+          for (const el of $("send").elements) el.disabled = !open;
+        });
+
+        const room = client.room(`chat:${roomName}`, { events: chatEvents });
+        room.onJoined(() => log(`joined ${roomName} as ${name}`, true));
+        room.onResync(({ reason }) => log(`resynced (${reason})`, true));
+        room.on("chat.message", (data, message) => {
+          log(`${message.from.info?.name ?? message.from.sub}: ${data.text}`);
+        });
+
+        $("send").onsubmit = async (event) => {
+          event.preventDefault();
+          const text = $("text").value.trim();
+          if (!text) return;
+          $("text").value = "";
+          try {
+            await room.publish("chat.message", { text }, { echo: true, queue: true });
+          } catch (error) {
+            log(`not sent (${error.code ?? error.message})`, true);
+          }
+        };
+      });
+    </script>
+  </body>
+</html>

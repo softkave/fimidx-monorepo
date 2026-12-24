@@ -3,12 +3,8 @@ import assert from "assert";
 import { kOwnServerErrorCodes, OwnServerError } from "fimidx-core/common/error";
 import { IClientToken } from "fimidx-core/definitions/clientToken";
 import { kByTypes } from "fimidx-core/definitions/other";
-import {
-  getJWTSecret,
-  IEncodeClientTokenJWTContent,
-} from "fimidx-core/serverHelpers/clientToken/encodeClientTokenJWT";
-import { getClientTokenById } from "fimidx-core/serverHelpers/index";
-import jwt from "jsonwebtoken";
+import { IEncodeClientTokenJWTContent } from "fimidx-core/serverHelpers/clientToken/encodeClientTokenJWT";
+import { authenticateClientTokenJWT } from "fimidx-core/serverHelpers/index";
 import { isString } from "lodash-es";
 import { NextRequest } from "next/server";
 import { AnyFn, AnyObject } from "softkave-js-utils";
@@ -101,44 +97,20 @@ async function tryGetClientTokenAuthenticatedRequest(
 
   assert.ok(isString(inputToken), new OwnServerError("Unauthorized", 401));
 
-  try {
-    const decodedToken = jwt.verify(
-      inputToken,
-      getJWTSecret(),
-    ) as IEncodeClientTokenJWTContent;
+  const { clientToken, jwtContent } = await authenticateClientTokenJWT({
+    token: inputToken,
+  });
 
-    const clientToken = await getClientTokenById({
-      id: decodedToken.id,
-      projectId: decodedToken.projectId,
-      groupId: decodedToken.groupId,
-    });
-
-    assert.ok(
-      clientToken.projectId === decodedToken.projectId,
-      new OwnServerError("Unauthorized", 401),
-    );
-    assert.ok(
-      clientToken.groupId === decodedToken.groupId,
-      new OwnServerError("Unauthorized", 401),
-    );
-
-    return {
-      clientToken,
-      jwtContent: decodedToken,
-      checkOrgId: (orgId: string) => {
-        assert.ok(
-          orgId === clientToken.groupId,
-          new OwnServerError("Unauthorized", 401),
-        );
-      },
-    };
-  } catch (error) {
-    if (error instanceof jwt.JsonWebTokenError) {
-      throw new OwnServerError("Unauthorized", 401);
-    }
-
-    throw error;
-  }
+  return {
+    clientToken,
+    jwtContent,
+    checkOrgId: (orgId: string) => {
+      assert.ok(
+        orgId === clientToken.groupId,
+        new OwnServerError("Unauthorized", 401),
+      );
+    },
+  };
 }
 
 async function getUserAuthenticatedRequest(

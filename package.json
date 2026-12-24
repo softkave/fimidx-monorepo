@@ -1,6 +1,8 @@
 {
   "private": true,
-  "scripts": {},
+  "scripts": {
+    "dev:realtime": "pnpm --filter fimidx-realtime dev"
+  },
   "packageManager": "pnpm@12.23.0",
   "engines": {
     "node": ">=18"

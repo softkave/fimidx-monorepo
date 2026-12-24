@@ -15,6 +15,10 @@ import {
   stringMetaQuerySchema,
 } from "fimidx-core/definitions/obj";
 import { kFimidxPermissions } from "fimidx-core/definitions/permission";
+import {
+  publishRealtimeEndpointSchema,
+  realtimeServerMessageSchema,
+} from "fimidx-core/definitions/realtimeApi";
 import { kId0 } from "fimidx-core/definitions/system";
 import {
   getGroups,
@@ -25,6 +29,14 @@ import {
 } from "fimidx-core/serverHelpers/index";
 import { v7 as uuidv7 } from "uuid";
 import { z } from "zod";
+import {
+  deleteRealtimeSubjectEvents,
+  getRealtimeHistory,
+  getRealtimePresence,
+  kickRealtime,
+  listRealtimeRooms,
+  publishRealtime,
+} from "@/src/lib/endpoints/external/realtime/realtimeOperations";
 import { checkPermissionForClientTokenOrUser } from "@/src/lib/serverHelpers/permissions";
 
 export type FimidxMcpActor = {
@@ -36,6 +48,30 @@ export type FimidxMcpActor = {
 const kReadOnlyAnnotations: ToolAnnotations = {
   readOnlyHint: true,
   destructiveHint: false,
+  idempotentHint: true,
+  openWorldHint: false,
+};
+
+/** Sends events to connected clients; retries with the same message id dedupe. */
+const kRealtimePublishAnnotations: ToolAnnotations = {
+  readOnlyHint: false,
+  destructiveHint: false,
+  idempotentHint: false,
+  openWorldHint: true,
+};
+
+/** Disconnects live clients; repeating it has no further effect. */
+const kRealtimeKickAnnotations: ToolAnnotations = {
+  readOnlyHint: false,
+  destructiveHint: true,
+  idempotentHint: true,
+  openWorldHint: true,
+};
+
+/** Permanently erases retained events; repeating it removes nothing more. */
+const kRealtimeDeleteAnnotations: ToolAnnotations = {
+  readOnlyHint: false,
+  destructiveHint: true,
   idempotentHint: true,
   openWorldHint: false,
 };
@@ -512,6 +548,40 @@ const mcpListLogFieldsInputShape = {
 
 const mcpListLogFieldsInputSchema = z.object(mcpListLogFieldsInputShape);
 
+const mcpProjectSelectorShape = {
+  projectId: z
+    .string()
+    .min(1)
+    .optional()
+    .describe(
+      "Exact project ID. Optional if 'orgName'+'projectName' or 'project' is provided."
+    ),
+  orgName: z
+    .string()
+    .min(1)
+    .optional()
+    .describe(
+      "Organization name to resolve the project with 'projectName' (alternative to 'projectId')."
+    ),
+  projectName: z
+    .string()
+    .min(1)
+    .optional()
+    .describe(
+      "Project name to resolve (optionally paired with 'orgName'; alternative to 'projectId')."
+    ),
+  project: z
+    .string()
+    .min(1)
+    .optional()
+    .describe(
+      "Project slug shorthand: \"orgName/projectName\" or an unambiguous \"projectName\"."
+    ),
+};
+
+const mcpRealtimeRoomPatternDescription =
+  "Room pattern: ':'-separated segments where '*' matches exactly one segment, e.g. \"doc:*\" or \"doc:*:cursors\".";
+
 export function createFimidxMcpServer(actor: FimidxMcpActor) {
   const server = new McpServer({ name: "fimidx", version: "1.0.0" });
 
@@ -766,6 +836,272 @@ export function createFimidxMcpServer(actor: FimidxMcpActor) {
         }
 
         return textResult(result);
+      } catch (error) {
+        return errorResult(error);
+      }
+    }
+  );
+
+  server.registerTool(
+    "realtime_list_rooms",
+    {
+      description:
+        "List realtime rooms in a project that currently have connected clients, with a connection count per room. Rooms are only listed while someone is connected; this is not a list of every room ever used. Page with 'cursor' until it comes back null. Accepts projectId, orgName + projectName, or project slug. Requires realtime:read permission.",
+      annotations: kReadOnlyAnnotations,
+      inputSchema: {
+        ...mcpProjectSelectorShape,
+        pattern: z
+          .string()
+          .min(1)
+          .optional()
+          .describe(`Only list matching rooms. ${mcpRealtimeRoomPatternDescription}`),
+        cursor: z
+          .string()
+          .optional()
+          .describe("Cursor from the previous page's response."),
+        limit: z
+          .number()
+          .int()
+          .min(1)
+          .max(500)
+          .optional()
+          .describe("Maximum rooms per page. Defaults to 100."),
+      },
+    },
+    async (args) => {
+      auditTool(actor, "realtime_list_rooms");
+      try {
+        const projectId = await resolveProjectId(actor, args);
+        return textResult(
+          await listRealtimeRooms({
+            caller: actor,
+            input: {
+              projectId,
+              pattern: args.pattern,
+              cursor: args.cursor,
+              limit: args.limit,
+            },
+          })
+        );
+      } catch (error) {
+        return errorResult(error);
+      }
+    }
+  );
+
+  server.registerTool(
+    "realtime_get_presence",
+    {
+      description:
+        "List who is currently in a realtime room: one member per user, with that user's connection IDs, display info and presence state. The room needs a matching realtime rule with presence enabled (and not broadcastOnly). Accepts projectId, orgName + projectName, or project slug. Requires realtime:read permission.",
+      annotations: kReadOnlyAnnotations,
+      inputSchema: {
+        ...mcpProjectSelectorShape,
+        room: z.string().min(1).describe("Exact room name, e.g. \"doc:123\"."),
+      },
+    },
+    async (args) => {
+      auditTool(actor, "realtime_get_presence");
+      try {
+        const projectId = await resolveProjectId(actor, args);
+        return textResult(
+          await getRealtimePresence({
+            caller: actor,
+            input: { projectId, room: args.room },
+          })
+        );
+      } catch (error) {
+        return errorResult(error);
+      }
+    }
+  );
+
+  server.registerTool(
+    "realtime_get_history",
+    {
+      description: [
+        "Read retained events of a realtime room, oldest first. The room needs a matching realtime rule with history enabled. Requires realtime:read permission.",
+        "",
+        "Page back with 'before' set to the first returned item's 'seq' while 'hasMore' is true. 'gap' true means events are missing (deleted, trimmed or lost), so don't treat the range as contiguous.",
+      ].join("\n"),
+      annotations: kReadOnlyAnnotations,
+      inputSchema: {
+        ...mcpProjectSelectorShape,
+        room: z.string().min(1).describe("Exact room name, e.g. \"doc:123\"."),
+        before: z
+          .string()
+          .regex(/^(0|[1-9]\d{0,19})$/)
+          .optional()
+          .describe("Only events older than this sequence number. Defaults to the latest."),
+        limit: z
+          .number()
+          .int()
+          .min(1)
+          .max(500)
+          .optional()
+          .describe("Maximum events. Defaults to 50; the rule may cap it lower."),
+      },
+    },
+    async (args) => {
+      auditTool(actor, "realtime_get_history");
+      try {
+        const projectId = await resolveProjectId(actor, args);
+        return textResult(
+          await getRealtimeHistory({
+            caller: actor,
+            input: {
+              projectId,
+              room: args.room,
+              before: args.before,
+              limit: args.limit,
+            },
+          })
+        );
+      } catch (error) {
+        return errorResult(error);
+      }
+    }
+  );
+
+  server.registerTool(
+    "realtime_publish",
+    {
+      description: [
+        "Publish events to realtime rooms in a project, as the server. Connected clients in each room receive the event immediately. Requires realtime:publish permission. Every call is recorded in the project's realtime audit log.",
+        "",
+        "Each message sets exactly one target: 'room' (e.g. \"doc:123\") or 'toUsers' (user IDs; each user's \"user:<id>\" room). A room only accepts publishes when one of the project's realtime rules matches it, and the rule's payload size cap applies.",
+        "Returns one result per target room, in order: 'published' (with epoch and seq), 'duplicate' (a retry of an earlier 'id'), 'ephemeral', or 'error' with a code. One room failing doesn't stop the others.",
+        "Set 'id' to make retries safe. Set 'ephemeral' for throwaway signals that skip sequencing and history.",
+      ].join("\n"),
+      annotations: kRealtimePublishAnnotations,
+      inputSchema: {
+        ...mcpProjectSelectorShape,
+        messages: z
+          .array(realtimeServerMessageSchema)
+          .min(1)
+          .max(100)
+          .describe(
+            "Messages to publish: { room | toUsers, event, data?, id?, ephemeral?, excludeConnectionId? }."
+          ),
+      },
+    },
+    async (args) => {
+      auditTool(actor, "realtime_publish");
+      try {
+        const projectId = await resolveProjectId(actor, args);
+        const { messages } = publishRealtimeEndpointSchema.parse({
+          projectId,
+          messages: args.messages,
+        });
+        return textResult({
+          results: await publishRealtime({
+            caller: actor,
+            via: "mcp",
+            projectId,
+            messages,
+          }),
+        });
+      } catch (error) {
+        return errorResult(error);
+      }
+    }
+  );
+
+  server.registerTool(
+    "realtime_kick",
+    {
+      description: [
+        "Disconnect live realtime clients in a project. Every filter given must match. With 'room' or 'roomPattern' the matching clients only leave those rooms; otherwise their sockets close with 'code' and 'reason'. Requires realtime:kick permission. Every call is recorded in the project's realtime audit log.",
+        "",
+        "Kicking doesn't stop clients from reconnecting with a token they still hold. To block that, revoke access with the realtime revoke API (by token 'jti' or user 'sub').",
+        "Use 'realtime_list_rooms' first to see which rooms have connections.",
+      ].join("\n"),
+      annotations: kRealtimeKickAnnotations,
+      inputSchema: {
+        ...mcpProjectSelectorShape,
+        room: z.string().min(1).optional().describe("Exact room name."),
+        roomPattern: z
+          .string()
+          .min(1)
+          .optional()
+          .describe(mcpRealtimeRoomPatternDescription),
+        sub: z
+          .string()
+          .min(1)
+          .optional()
+          .describe("User ID ('sub' claim) whose connections to kick."),
+        connectionId: z
+          .string()
+          .min(1)
+          .optional()
+          .describe("A single connection ID."),
+        jti: z
+          .string()
+          .min(1)
+          .optional()
+          .describe("Token ID ('jti' claim) whose connections to kick."),
+        code: z
+          .number()
+          .int()
+          .optional()
+          .describe("Close code, 4000-4999. Defaults to 4000."),
+        reason: z
+          .string()
+          .max(120)
+          .optional()
+          .describe("Short close reason shown to clients. Defaults to \"kicked\"."),
+      },
+    },
+    async (args) => {
+      auditTool(actor, "realtime_kick");
+      try {
+        const projectId = await resolveProjectId(actor, args);
+        await kickRealtime({
+          caller: actor,
+          via: "mcp",
+          input: {
+            projectId,
+            room: args.room,
+            roomPattern: args.roomPattern,
+            sub: args.sub,
+            connectionId: args.connectionId,
+            jti: args.jti,
+            code: args.code,
+            reason: args.reason,
+          },
+        });
+        return textResult({ ok: true });
+      } catch (error) {
+        return errorResult(error);
+      }
+    }
+  );
+
+  server.registerTool(
+    "realtime_delete_subject_events",
+    {
+      description: [
+        "Permanently erase every retained realtime event a user published in a project, e.g. to honour a deletion request. Requires realtime:configure permission. Every call is recorded in the project's realtime audit log.",
+        "",
+        "Only retained history is erased; rooms, other users' events and future events are unaffected. Connected clients keep what they already received.",
+      ].join("\n"),
+      annotations: kRealtimeDeleteAnnotations,
+      inputSchema: {
+        ...mcpProjectSelectorShape,
+        sub: z.string().min(1).describe("User ID ('sub' claim) whose events to erase."),
+      },
+    },
+    async (args) => {
+      auditTool(actor, "realtime_delete_subject_events");
+      try {
+        const projectId = await resolveProjectId(actor, args);
+        return textResult(
+          await deleteRealtimeSubjectEvents({
+            caller: actor,
+            via: "mcp",
+            input: { projectId, sub: args.sub },
+          })
+        );
       } catch (error) {
         return errorResult(error);
       }

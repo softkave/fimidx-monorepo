@@ -1,10 +1,12 @@
 import { FimidxWinstonTransport } from "fimidx-winston-transport";
 import { compact } from "lodash-es";
 import winston from "winston";
-import { getClientConfig } from "../getClientConfig.js";
 import { fimidxLogger } from "./fimidx-logger.js";
 
-const { fimidxLoggerEnabled } = getClientConfig();
+// Read directly so importing this module doesn't require the other public
+// logger vars unless remote logging is on.
+const fimidxLoggerEnabled =
+  process.env.NEXT_PUBLIC_FIMIDX_LOGGER_ENABLED === "true";
 
 export const fimidxWinstonLogger = winston.createLogger({
   level: "info",

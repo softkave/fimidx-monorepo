@@ -1,0 +1,237 @@
+# Prometheus alert rules for fimidx-realtime socket nodes and webhook workers.
+#
+# Scrape each node's admin port (/metrics, default 4142) as job
+# "fimidx-realtime", and each webhook worker (default 4143) as job
+# "fimidx-realtime-webhooks". Every alert links a section of
+# notes/impls/realtime-operations.md. src/__tests__/alerts.test.ts checks that
+# each metric, label and runbook anchor used here exists.
+#
+# Thresholds assume the default per-node limits (50k connections) and the
+# capacity measured in the runbook. Re-derive them if you change either.
+groups:
+  - name: fimidx-realtime-availability
+    rules:
+      - alert: RealtimeNodeDown
+        expr: up{job="fimidx-realtime"} == 0
+        for: 2m
+        labels:
+          severity: page
+        annotations:
+          summary: "Realtime node {{ $labels.instance }} can't be scraped"
+          runbook: "notes/impls/realtime-operations.md#node-down-or-not-ready"
+
+      - alert: RealtimeNodeNotReady
+        expr: realtime_ready == 0
+        for: 5m
+        labels:
+          severity: page
+        annotations:
+          summary: "Realtime node {{ $labels.instance }} has reported not ready for 5 minutes"
+          description: "Draining, subscriber lost or Redis unhealthy. A deploy drain finishes well inside 5 minutes."
+          runbook: "notes/impls/realtime-operations.md#node-down-or-not-ready"
+
+      - alert: RealtimeFleetCapacityLow
+        expr: count(realtime_ready == 1) < 2
+        for: 5m
+        labels:
+          severity: page
+        annotations:
+          summary: "Fewer than two ready realtime nodes"
+          runbook: "notes/impls/realtime-operations.md#node-down-or-not-ready"
+
+      - alert: RealtimeCrashedNodesCleaned
+        expr: increase(realtime_dead_nodes_cleaned_total[15m]) > 0
+        labels:
+          severity: ticket
+        annotations:
+          summary: "A node's membership was cleaned up after it stopped heartbeating"
+          description: "Some node crashed or was killed without draining. Check why."
+          runbook: "notes/impls/realtime-operations.md#node-down-or-not-ready"
+
+  - name: fimidx-realtime-redis
+    rules:
+      - alert: RealtimeRedisOutage
+        expr: increase(realtime_redis_outages_total[10m]) > 0
+        labels:
+          severity: page
+        annotations:
+          summary: "Realtime node {{ $labels.instance }} lost Redis"
+          runbook: "notes/impls/realtime-operations.md#redis-trouble"
+
+      - alert: RealtimeRedisPingFailing
+        expr: increase(realtime_redis_ping_failures_total[5m]) > 3
+        labels:
+          severity: page
+        annotations:
+          summary: "Redis PINGs from {{ $labels.instance }} keep failing"
+          runbook: "notes/impls/realtime-operations.md#redis-trouble"
+
+      - alert: RealtimeRedisSlow
+        expr: realtime_redis_rtt_seconds > 0.1
+        for: 5m
+        labels:
+          severity: ticket
+        annotations:
+          summary: "Redis round trips from {{ $labels.instance }} take more than 100ms"
+          runbook: "notes/impls/realtime-operations.md#redis-trouble"
+
+      - alert: RealtimeMembershipRepairs
+        expr: increase(realtime_membership_repairs_total[15m]) > 0
+        labels:
+          severity: ticket
+        annotations:
+          summary: "Node {{ $labels.instance }} repaired lost room membership"
+          description: "Redis lost or expired membership records this node still held."
+          runbook: "notes/impls/realtime-operations.md#redis-trouble"
+
+  - name: fimidx-realtime-capacity
+    rules:
+      - alert: RealtimeEventLoopLag
+        expr: realtime_event_loop_lag_seconds > 0.25
+        for: 5m
+        labels:
+          severity: page
+        annotations:
+          summary: "Event loop on {{ $labels.instance }} is running 250ms behind"
+          runbook: "notes/impls/realtime-operations.md#capacity-and-overload"
+
+      - alert: RealtimeConnectionsHigh
+        expr: realtime_connections > 40000
+        for: 10m
+        labels:
+          severity: ticket
+        annotations:
+          summary: "Node {{ $labels.instance }} holds more than 80% of its 50k connection cap"
+          runbook: "notes/impls/realtime-operations.md#capacity-and-overload"
+
+      - alert: RealtimeMemoryHigh
+        expr: realtime_process_rss_bytes > 2e9
+        for: 10m
+        labels:
+          severity: ticket
+        annotations:
+          summary: "Node {{ $labels.instance }} is using more than 2GB"
+          runbook: "notes/impls/realtime-operations.md#capacity-and-overload"
+
+      - alert: RealtimeConnectionsRejected
+        expr: sum by (instance) (increase(realtime_upgrade_rejections_total[5m])) > 100
+        labels:
+          severity: ticket
+        annotations:
+          summary: "Node {{ $labels.instance }} refused more than 100 upgrades in 5 minutes"
+          runbook: "notes/impls/realtime-operations.md#capacity-and-overload"
+
+      - alert: RealtimeSlowConsumers
+        expr: increase(realtime_backpressure_closes_total[10m]) > 20
+        labels:
+          severity: ticket
+        annotations:
+          summary: "Node {{ $labels.instance }} closed slow consumers"
+          runbook: "notes/impls/realtime-operations.md#slow-consumers"
+
+      - alert: RealtimeJoinBufferOverflows
+        expr: increase(realtime_join_buffer_overflows_total[10m]) > 0
+        labels:
+          severity: ticket
+        annotations:
+          summary: "Joins on {{ $labels.instance }} overflowed their live buffer and had to resync"
+          runbook: "notes/impls/realtime-operations.md#slow-consumers"
+
+  - name: fimidx-realtime-clients
+    rules:
+      - alert: RealtimeAbnormalCloseSpike
+        expr: |
+          sum by (instance) (rate(realtime_abnormal_closes_total[5m]))
+            > 0.2 * clamp_min(sum by (instance) (rate(realtime_connections_opened_total[5m])), 1)
+        for: 10m
+        labels:
+          severity: ticket
+        annotations:
+          summary: "More than 20% of connections on {{ $labels.instance }} end abnormally"
+          runbook: "notes/impls/realtime-operations.md#connection-churn-and-auth-failures"
+
+      - alert: RealtimeAuthFailures
+        expr: |
+          sum(rate(realtime_auth_failures_total[10m]))
+            > 0.5 * clamp_min(sum(rate(realtime_connections_opened_total[10m])), 0.2)
+        for: 10m
+        labels:
+          severity: ticket
+        annotations:
+          summary: "More than half of new connections fail to authenticate"
+          description: "Look at the reason label: bad tokens, an expired key, clock skew or a token route outage."
+          runbook: "notes/impls/realtime-operations.md#connection-churn-and-auth-failures"
+
+      - alert: RealtimeRateLimiting
+        expr: sum by (scope) (rate(realtime_rate_limited_total[5m])) > 50
+        for: 10m
+        labels:
+          severity: ticket
+        annotations:
+          summary: "Sustained rate limiting at scope {{ $labels.scope }}"
+          runbook: "notes/impls/realtime-operations.md#rate-limits-and-quotas"
+
+      - alert: RealtimeQuotaDenials
+        expr: sum by (kind) (increase(realtime_quota_denials_total[15m])) > 0
+        labels:
+          severity: info
+        annotations:
+          summary: "A project hit its {{ $labels.kind }} quota"
+          runbook: "notes/impls/realtime-operations.md#rate-limits-and-quotas"
+
+  - name: fimidx-realtime-usage
+    rules:
+      - alert: RealtimeUsageFlushFailing
+        expr: increase(realtime_usage_flush_failures_total[10m]) > 0
+        labels:
+          severity: ticket
+        annotations:
+          summary: "Node {{ $labels.instance }} can't write usage counters to Redis"
+          description: "Usage and daily quotas undercount while this lasts."
+          runbook: "notes/impls/realtime-operations.md#usage-pipeline"
+
+      - alert: RealtimeUsageSyncFailing
+        expr: increase(realtime_usage_sync_failures_total[30m]) > 2
+        labels:
+          severity: ticket
+        annotations:
+          summary: "Copying daily usage from Redis to Mongo keeps failing"
+          runbook: "notes/impls/realtime-operations.md#usage-pipeline"
+
+  - name: fimidx-realtime-webhooks
+    rules:
+      - alert: RealtimeWebhookWorkerDown
+        expr: up{job="fimidx-realtime-webhooks"} == 0
+        for: 5m
+        labels:
+          severity: page
+        annotations:
+          summary: "No webhook worker can be scraped on {{ $labels.instance }}"
+          runbook: "notes/impls/realtime-operations.md#webhook-delivery"
+
+      - alert: RealtimeWebhookWorkerErrors
+        expr: increase(realtime_webhook_worker_errors_total[10m]) > 5
+        labels:
+          severity: ticket
+        annotations:
+          summary: "Webhook worker {{ $labels.instance }} keeps hitting errors"
+          runbook: "notes/impls/realtime-operations.md#webhook-delivery"
+
+      - alert: RealtimeWebhookDeadEvents
+        expr: increase(realtime_webhook_events_total{result="dead"}[15m]) > 0
+        labels:
+          severity: ticket
+        annotations:
+          summary: "Webhook events exhausted their retries and were dropped"
+          runbook: "notes/impls/realtime-operations.md#webhook-delivery"
+
+      - alert: RealtimeWebhookFailureRate
+        expr: |
+          sum(rate(realtime_webhook_deliveries_total{result=~"failed|blocked"}[10m]))
+            > 0.2 * clamp_min(sum(rate(realtime_webhook_deliveries_total[10m])), 0.05)
+        for: 10m
+        labels:
+          severity: ticket
+        annotations:
+          summary: "More than 20% of webhook deliveries fail"
+          runbook: "notes/impls/realtime-operations.md#webhook-delivery"

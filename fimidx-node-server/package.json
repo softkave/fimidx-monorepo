@@ -29,7 +29,6 @@
     "@types/express": "^5.0.1",
     "@types/lodash-es": "^4.17.12",
     "@types/node": "^22.7.5",
-    "@types/ws": "^8.5.14",
     "gts": "^6.0.2",
     "lodash-es": "^4.17.21",
     "typescript": "^5.6.3",
@@ -46,7 +45,6 @@
     "softkave-js-utils": "^0.17.0",
     "type-fest": "^4.37.0",
     "uuid": "^11.1.0",
-    "ws": "^8.18.0",
     "zod": "^3.24.2",
     "fimidx-winston-transport": "^0.5.0",
     "winston": "^3.17.0"

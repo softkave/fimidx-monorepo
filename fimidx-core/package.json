@@ -9,6 +9,7 @@
     "compile:dev": "tsc --watch",
     "compile": "pnpm clean && tsc",
     "type-check": "tsc --noEmit",
+    "check:deps": "tsc && env-cmd -f \".env.test\" node dist/scripts/checkDeps.js",
     "validate:env": "npx --yes -- softkave-forerunner@latest run-env --cmd \"tsx src/scripts/validateEnv.ts\"",
     "mongo:local": "npx --yes -- softkave-forerunner@latest run-env --cmd 'softkave-forerunner mongo start --port $MONGO_PORT --container-name $MONGO_CONTAINER_NAME --user $MONGO_USER --password $MONGO_PASSWORD'"
   },
@@ -18,6 +19,16 @@
       "types": "./dist/db/*.d.ts",
       "import": "./dist/db/*.js",
       "default": "./dist/db/*.js"
+    },
+    "./storage/*": {
+      "types": "./dist/storage/*.d.ts",
+      "import": "./dist/storage/*.js",
+      "default": "./dist/storage/*.js"
+    },
+    "./realtime/*": {
+      "types": "./dist/realtime/*.d.ts",
+      "import": "./dist/realtime/*.js",
+      "default": "./dist/realtime/*.js"
     },
     "./definitions/*": {
       "types": "./dist/definitions/*.d.ts",

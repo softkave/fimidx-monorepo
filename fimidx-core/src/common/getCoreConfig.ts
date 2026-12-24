@@ -46,7 +46,8 @@ export function getCoreConfig(): z.infer<typeof coreConfigSchema> {
     process.env[envVars.NEXT_PUBLIC_FIMIDX_LOGGER_CLIENT_TOKEN];
   const fimidxLoggerServerUrl =
     process.env[envVars.NEXT_PUBLIC_FIMIDX_LOGGER_SERVER_URL];
-  const wsHost = process.env[envVars.WS_HOST];
+  const redisUrl = process.env[envVars.REDIS_URL];
+  const redisKeyPrefix = process.env[envVars.REDIS_KEY_PREFIX];
   const betterAuthUrl =
     process.env[envVars.BETTER_AUTH_URL] ?? process.env.NEXT_PUBLIC_URL;
   const betterAuthSecret = process.env[envVars.BETTER_AUTH_SECRET];
@@ -112,9 +113,9 @@ export function getCoreConfig(): z.infer<typeof coreConfigSchema> {
       fimidxClientToken: fimidxLoggerClientToken,
       fimidxServerUrl: fimidxLoggerServerUrl,
     },
-    ws: {
-      host: wsHost,
-    },
+    redis: redisUrl
+      ? { url: redisUrl, keyPrefix: redisKeyPrefix || undefined }
+      : undefined,
     betterAuth: {
       url: betterAuthUrl,
       secret: betterAuthSecret,

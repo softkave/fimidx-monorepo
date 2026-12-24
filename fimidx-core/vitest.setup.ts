@@ -1,11 +1,19 @@
 import { closeMongoConnection } from "./src/db/fimidx.mongo.js";
-import { clearMongoCollections } from "./src/vitest/setup.js";
+import {
+  clearMongoCollections,
+  deleteRunOwnedRedisKeys,
+  dropRunOwnedMongoDb,
+} from "./src/vitest/setup.js";
 
 export async function setup() {
   await clearMongoCollections();
 }
 
 export async function teardown() {
-  await closeMongoConnection();
-  // await cleanupFimidaraSourceMapsFolder();
+  try {
+    await dropRunOwnedMongoDb();
+    await deleteRunOwnedRedisKeys();
+  } finally {
+    await closeMongoConnection();
+  }
 }

@@ -1,10 +1,17 @@
 import { closeMongoConnection } from "fimidx-core/db/fimidx.mongo";
-import { clearMongoCollections } from "fimidx-core/vitest/setup";
+import {
+  clearMongoCollections,
+  deleteRunOwnedRedisKeys,
+} from "fimidx-core/vitest/setup";
 
 export async function setup() {
   await clearMongoCollections();
 }
 
 export async function teardown() {
-  await closeMongoConnection();
+  try {
+    await deleteRunOwnedRedisKeys();
+  } finally {
+    await closeMongoConnection();
+  }
 }

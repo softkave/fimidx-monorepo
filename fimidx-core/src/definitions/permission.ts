@@ -43,6 +43,10 @@ export const kFimidxPermissionStrings = {
   permissionRead: "permission:read",
   permissionMutate: "permission:mutate",
   permissionDelete: "permission:delete",
+  realtimePublish: "realtime:publish",
+  realtimeRead: "realtime:read",
+  realtimeKick: "realtime:kick",
+  realtimeConfigure: "realtime:configure",
 } as const;
 
 export type TFimidxPermissionString = ValueOf<typeof kFimidxPermissionStrings>;
@@ -103,6 +107,15 @@ export const kFimidxPermissions = {
     mutate: kFimidxPermissionStrings.permissionMutate,
     delete: kFimidxPermissionStrings.permissionDelete,
   },
+  realtime: {
+    publish: kFimidxPermissionStrings.realtimePublish,
+    /** Rooms, presence and history. */
+    read: kFimidxPermissionStrings.realtimeRead,
+    /** Kick and revoke. */
+    kick: kFimidxPermissionStrings.realtimeKick,
+    /** Signing keys and room rules. */
+    configure: kFimidxPermissionStrings.realtimeConfigure,
+  },
 };
 
 export const kFimidxPermissionsList = [
@@ -136,6 +149,10 @@ export const kFimidxPermissionsList = [
   kFimidxPermissions.obj.read,
   kFimidxPermissions.obj.mutate,
   kFimidxPermissions.obj.delete,
+  kFimidxPermissions.realtime.publish,
+  kFimidxPermissions.realtime.read,
+  kFimidxPermissions.realtime.kick,
+  kFimidxPermissions.realtime.configure,
 ];
 
 export type IPermissionEntity = Record<string, string> | string;

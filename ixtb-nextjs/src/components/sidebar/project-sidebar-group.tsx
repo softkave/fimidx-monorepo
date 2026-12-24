@@ -12,6 +12,7 @@ import {
   FileStackIcon,
   KeyIcon,
   LogsIcon,
+  RadioIcon,
   WebhookIcon,
 } from "lucide-react";
 import { useMemo } from "react";
@@ -44,6 +45,11 @@ function getItems(orgId: string, projectId: string) {
       title: "Callbacks",
       url: kClientPaths.app.org.project.callbacks.index(orgId, projectId),
       icon: WebhookIcon,
+    },
+    {
+      title: "Realtime",
+      url: kClientPaths.app.org.project.realtime.index(orgId, projectId),
+      icon: RadioIcon,
     },
     {
       title: "Source Maps",

@@ -19,5 +19,6 @@ fimidx provides dx utils for building and managing web applications. It provides
 - fimidx-log-files-consumer monitors and ingests logs from log outputs like log files.
 - fimidx-mfdoc implements mfdoc definitions for generating SDKs. It is used on fimidx-js for generating endpoint types and functions.
 - fimidx-node-server implements an internal Node.js server for processing internal ops and calling callbacks.
+- fimidx-realtime implements the multi-tenant WebSocket server (uWebSockets.js plus Redis). Its protocol, policy, publish and limit logic live in `fimidx-core/src/realtime` and `fimidx-core/src/serverHelpers/realtime`; the SDK mirror lives in `fimidx-js/src/realtime` and must stay identical to core's v1 protocol (checked by `fimidx-realtime/src/__tests__/sdk.test.ts`). Realtime publish, kick and revoke from REST or MCP go through `ixtb-nextjs/src/lib/endpoints/external/realtime/realtimeOperations.ts` so they are authorized and audited the same way. Webhooks are sent by a separate worker (`fimidx-realtime/src/webhookMain.ts`, `pnpm start:webhooks`), never by socket nodes. See `notes/impls/realtime.md`.
 - fimidx-winston-transport implements a Winston transport for draining logs to fimidx.
 - ixtb-nextjs implements a UI, and internal and external REST API layer for fimidx.

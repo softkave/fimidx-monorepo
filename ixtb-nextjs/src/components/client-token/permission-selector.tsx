@@ -154,6 +154,22 @@ export const kPermissionLabels: Record<
     label: "Source map – read",
     description: "Read source maps",
   },
+  [kFimidxPermissions.realtime.publish]: {
+    label: "Realtime – publish",
+    description: "Publish events to realtime rooms from your backend",
+  },
+  [kFimidxPermissions.realtime.read]: {
+    label: "Realtime – read",
+    description: "List active rooms and read presence and history",
+  },
+  [kFimidxPermissions.realtime.kick]: {
+    label: "Realtime – kick",
+    description: "Disconnect users and revoke realtime tokens",
+  },
+  [kFimidxPermissions.realtime.configure]: {
+    label: "Realtime – configure",
+    description: "Manage realtime signing keys and room rules",
+  },
 };
 
 function permissionLabel(action: TFimidxPermissionString): string {

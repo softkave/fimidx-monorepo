@@ -1,5 +1,7 @@
+import { readFileSync } from "node:fs";
+import type { ConnectionOptions } from "node:tls";
 import { Redis, type RedisOptions } from "ioredis";
-import { getRedisConfig } from "../common/serviceConfig.js";
+import { getRedisConfig, type RedisConfig } from "../common/serviceConfig.js";
 
 export interface CreateRedisClientOptions {
   url?: string;
@@ -14,10 +16,27 @@ export interface CreateRedisClientOptions {
   options?: RedisOptions;
 }
 
+/** TLS options for a `rediss://` URL; undefined for plain `redis://`. */
+export function getRedisTlsOptions(
+  url: string,
+  tls: RedisConfig["tls"]
+): ConnectionOptions | undefined {
+  if (!url.startsWith("rediss://")) return undefined;
+  return {
+    rejectUnauthorized: tls.rejectUnauthorized,
+    ...(tls.caFile ? { ca: readFileSync(tls.caFile) } : {}),
+    ...(tls.certFile ? { cert: readFileSync(tls.certFile) } : {}),
+    ...(tls.keyFile ? { key: readFileSync(tls.keyFile) } : {}),
+  };
+}
+
 export function createRedisClient(params: CreateRedisClientOptions): Redis {
-  const url = params.url ?? getRedisConfig().url;
+  const config = getRedisConfig();
+  const url = params.url ?? config.url;
+  const tls = getRedisTlsOptions(url, config.tls);
   return new Redis(url, {
     connectionName: params.name,
+    ...(tls ? { tls } : {}),
     enableOfflineQueue: params.enableOfflineQueue ?? false,
     maxRetriesPerRequest: params.enableOfflineQueue ? 20 : 1,
     lazyConnect: false,

@@ -177,6 +177,11 @@ The worktree uses its own ports so it can run beside the main checkout.
 - Redis: the shared local server at `redis://127.0.0.1:6379` (`REDIS_URL`).
   Never flush it. All realtime keys and channels are prefixed with
   `REDIS_KEY_PREFIX` (`<env>:<runId>:` in tests).
+- TLS Redis (`rediss://`, production): `REDIS_TLS_CA_FILE` for a private CA,
+  `REDIS_TLS_CERT_FILE` and `REDIS_TLS_KEY_FILE` when the server requires
+  client certificates, and `REDIS_TLS_REJECT_UNAUTHORIZED` (default `true`).
+  Put the password in the URL (`rediss://:<password>@host:port`). Every Redis
+  client (nodes, webhook worker, ixtb) goes through `createRedisClient`.
 
 Check both before running tests:
 

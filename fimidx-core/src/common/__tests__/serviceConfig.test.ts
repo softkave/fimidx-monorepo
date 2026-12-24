@@ -33,6 +33,7 @@ describe("service config", () => {
     expect(getRedisConfig()).toEqual({
       url: "redis://127.0.0.1:6379",
       keyPrefix: "fimidx:",
+      tls: { rejectUnauthorized: true },
     });
     expect(getStorageConfig()).toEqual({ type: "mongo" });
 
@@ -55,6 +56,26 @@ describe("service config", () => {
       [envVars.REDIS_KEY_PREFIX]: "prod:eu:",
     });
     expect(getRedisConfig().keyPrefix).toBe("prod:eu:");
+
+    withEnv({
+      [envVars.REDIS_URL]: "rediss://cache:6380",
+      [envVars.REDIS_TLS_CA_FILE]: "/etc/redis/ca.pem",
+      [envVars.REDIS_TLS_CERT_FILE]: "/etc/redis/client.pem",
+      [envVars.REDIS_TLS_KEY_FILE]: "/etc/redis/client.key",
+      [envVars.REDIS_TLS_REJECT_UNAUTHORIZED]: "false",
+    });
+    expect(getRedisConfig().tls).toEqual({
+      caFile: "/etc/redis/ca.pem",
+      certFile: "/etc/redis/client.pem",
+      keyFile: "/etc/redis/client.key",
+      rejectUnauthorized: false,
+    });
+
+    withEnv({
+      [envVars.REDIS_URL]: "rediss://cache:6380",
+      [envVars.REDIS_TLS_REJECT_UNAUTHORIZED]: "no",
+    });
+    expect(() => getRedisConfig()).toThrow();
   });
 
   it("reports missing values by env var name", () => {

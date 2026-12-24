@@ -39,6 +39,19 @@ export const redisConfigSchema = z.object({
       message: `${envVars.REDIS_KEY_PREFIX} must be colon-terminated segments, e.g. "prod:"`,
     })
     .default("fimidx:"),
+  /**
+   * PEM files for `rediss://` URLs: a private CA, and a client certificate
+   * and key when the server requires client auth (`tls-auth-clients`).
+   */
+  tls: z.object({
+    caFile: z.string().min(1).optional(),
+    certFile: z.string().min(1).optional(),
+    keyFile: z.string().min(1).optional(),
+    rejectUnauthorized: z
+      .enum(["true", "false"])
+      .default("true")
+      .transform((v) => v === "true"),
+  }),
 });
 
 export type RedisConfig = z.infer<typeof redisConfigSchema>;
@@ -47,6 +60,13 @@ export function getRedisConfig(): RedisConfig {
   return redisConfigSchema.parse({
     url: process.env[envVars.REDIS_URL],
     keyPrefix: process.env[envVars.REDIS_KEY_PREFIX] || undefined,
+    tls: {
+      caFile: process.env[envVars.REDIS_TLS_CA_FILE] || undefined,
+      certFile: process.env[envVars.REDIS_TLS_CERT_FILE] || undefined,
+      keyFile: process.env[envVars.REDIS_TLS_KEY_FILE] || undefined,
+      rejectUnauthorized:
+        process.env[envVars.REDIS_TLS_REJECT_UNAUTHORIZED] || undefined,
+    },
   });
 }
 

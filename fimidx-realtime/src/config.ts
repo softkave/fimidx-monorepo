@@ -10,11 +10,16 @@ const envSchema = z.object({
   REALTIME_HOST: z.string().default("0.0.0.0"),
   REALTIME_PORT: z.coerce.number().int().min(0).max(65535).default(4141),
   REALTIME_ADMIN_PORT: z.coerce.number().int().min(0).max(65535).default(4142),
-  /** Trust the first X-Forwarded-For hop (only behind our load balancer). */
+  /** Take the client address from X-Forwarded-For (only behind our proxies). */
   REALTIME_TRUST_PROXY: z
     .enum(["true", "false"])
     .default("false")
     .transform((v) => v === "true"),
+  /**
+   * Proxies in front of the node that append to X-Forwarded-For; the client
+   * is that many entries from the right (2 for Cloudflare then fimiproxy).
+   */
+  REALTIME_TRUSTED_PROXY_HOPS: intFromEnv(1),
   REALTIME_MAX_UNAUTHENTICATED_PER_NODE: intFromEnv(2_000),
   REALTIME_MAX_UNAUTHENTICATED_PER_IP: intFromEnv(20),
   /** Upgrades allowed per IP per 10 seconds on this node. */
@@ -67,6 +72,7 @@ export function getRealtimeNodeConfig(
     port: parsed.REALTIME_PORT,
     adminPort: parsed.REALTIME_ADMIN_PORT,
     trustProxy: parsed.REALTIME_TRUST_PROXY,
+    trustedProxyHops: parsed.REALTIME_TRUSTED_PROXY_HOPS,
     idleTimeoutSec: parsed.REALTIME_IDLE_TIMEOUT_SEC,
     maxBackpressureBytes: parsed.REALTIME_MAX_BACKPRESSURE_BYTES,
     authTimeoutMs: kRealtimeLimits.authTimeoutMs as number,

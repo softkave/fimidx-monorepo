@@ -82,6 +82,7 @@ import {
   RealtimeUsageMeter,
 } from "fimidx-core/realtime/usage";
 import type { IRealtimeQuota } from "fimidx-core/definitions/realtime";
+import { clientIpFromForwardedFor } from "./clientIp.js";
 import type { RealtimeNodeConfig } from "./config.js";
 import { createSampler, type RealtimeLogger } from "./logger.js";
 import { RealtimeMetrics } from "./metrics.js";
@@ -505,8 +506,11 @@ export class RealtimeNode {
     const extensions = req.getHeader("sec-websocket-extensions");
     const origin = req.getHeader("origin") || null;
     const forwarded = this.config.trustProxy
-      ? req.getHeader("x-forwarded-for").split(",")[0]?.trim()
-      : "";
+      ? clientIpFromForwardedFor(
+          req.getHeader("x-forwarded-for"),
+          this.config.trustedProxyHops
+        )
+      : undefined;
     const ip = forwarded || Buffer.from(res.getRemoteAddressAsText()).toString();
     const pid = req.getQuery("pid");
     let aborted = false;

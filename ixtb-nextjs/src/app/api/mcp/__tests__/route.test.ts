@@ -14,7 +14,11 @@ vi.mock("fimidx-core/serverHelpers/clientToken/encodeClientTokenJWT", () => ({
   getJWTSecret: () => "test-secret",
 }));
 
-vi.mock("fimidx-core/serverHelpers/index", () => ({
+vi.mock("fimidx-core/serverHelpers/index", () =>
+  import("fimidx-core/serverHelpers/clientToken/authenticateClientTokenJWT")
+);
+
+vi.mock("fimidx-core/serverHelpers/clientToken/getClientTokens", () => ({
   getClientTokenById: mocks.getClientTokenById,
 }));
 
@@ -112,7 +116,7 @@ describe("fimidx MCP route authentication", () => {
     const response = await handler(request as never);
 
     expect(response.status).toBe(200);
-    expect(mocks.verify).toHaveBeenCalledWith("valid", "test-secret");
+    expect(mocks.verify).toHaveBeenCalledWith("valid", "test-secret", { algorithms: ["HS256"] });
     expect(mocks.getClientTokenById).toHaveBeenCalledWith(jwtContent);
     expect(mocks.createServer).toHaveBeenCalledWith({ clientToken, userId: "user-1" });
     expect(mocks.connect).toHaveBeenCalledOnce();

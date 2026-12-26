@@ -10,6 +10,7 @@ import {
 } from "fimidx-core/definitions/log";
 import {
   numberMetaQuerySchema,
+  objRecordQueryItemNumberValueSchema,
   objRecordQueryListSchema,
   objSortListSchema,
   stringMetaQuerySchema,
@@ -383,6 +384,27 @@ async function resolveProjectId(
   );
 }
 
+// Codex expects a single schema in JSON Schema "items". Zod tuples emit
+// an array of schemas, so advertise each pair as a fixed-length array.
+const mcpBounds = () =>
+  z.array(objRecordQueryItemNumberValueSchema)
+    .length(2)
+    .pipe(numberMetaQuerySchema.shape.between.unwrap());
+
+const mcpCreatedAt = numberMetaQuerySchema.extend({
+  between: mcpBounds().optional(),
+});
+
+const [firstFilter, ...otherFilters] = objRecordQueryListSchema.element.options.map(
+  (filter) =>
+    filter.shape.op.value === "between"
+      ? filter.extend({ value: mcpBounds() })
+      : filter
+);
+const mcpLogsQuery = z
+  .array(z.discriminatedUnion("op", [firstFilter, ...otherFilters]))
+  .max(100);
+
 const mcpListLogsInputShape = {
   projectId: z
     .string()
@@ -455,8 +477,8 @@ const mcpListLogsInputShape = {
         ),
       id: stringMetaQuerySchema.optional(),
       createdBy: stringMetaQuerySchema.optional(),
-      createdAt: numberMetaQuerySchema.optional(),
-      logsQuery: objRecordQueryListSchema
+      createdAt: mcpCreatedAt.optional(),
+      logsQuery: mcpLogsQuery
         .optional()
         .describe(
           "Structured filters on workspace-specific log payload fields (discover field paths with 'list_log_fields' first). Operators: eq, neq, gt, gte, lt, lte, like, in, not_in, between, exists."

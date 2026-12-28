@@ -8,7 +8,7 @@ import {
   redactLogFields,
   type CompiledRedactFields,
 } from './redactLogFields.js';
-import {serializeForLog} from './serializeForLog.js';
+import {serializeError, serializeForLog} from './serializeForLog.js';
 
 export interface IFimidxLoggerOptions {
   projectId: string;
@@ -62,6 +62,7 @@ export class FimidxLogger {
   private buffer: any[] = [];
   private bufferTimeout: number;
   private maxBufferSize: number;
+  private readonly pendingSends = new Set<Promise<void>>();
   private flushTimer?: NodeJS.Timeout;
 
   // Retry configuration
@@ -130,7 +131,8 @@ export class FimidxLogger {
   };
 
   flush = async (): Promise<void> => {
-    return this.flushBuffer();
+    // Automatic flushes may already have drained the buffer into pending requests.
+    await Promise.all([...this.pendingSends, this.flushBuffer()]);
   };
 
   setMetadata = (metadata: Record<string, any>): void => {
@@ -159,22 +161,18 @@ export class FimidxLogger {
   };
 
   close = async (): Promise<void> => {
-    // Clear any pending timer
-    if (this.flushTimer) {
-      clearTimeout(this.flushTimer);
-      this.flushTimer = undefined;
-    }
-
-    // Flush any remaining entries
-    await this.flushBuffer();
+    await this.flush();
   };
 
   // Private methods
   private addToBuffer = (entry: any): void => {
-    // Merge entry with metadata, then make Errors JSON-safe (name/message/stack
-    // are non-enumerable and would otherwise serialize as {}).
-    const merged = this.metadata ? {...this.metadata, ...entry} : entry;
-    const serialized = serializeForLog(merged);
+    // Spreading an Error before serialization loses its non-enumerable fields.
+    const serialized = this.metadata
+      ? serializeForLog({
+          ...this.metadata,
+          ...(entry instanceof Error ? serializeError(entry) : entry),
+        })
+      : serializeForLog(entry);
     const logEntry = hasRedactFields(this.compiledRedactFields)
       ? redactLogFields(serialized, this.compiledRedactFields, this.redactValue)
       : serialized;
@@ -218,8 +216,13 @@ export class FimidxLogger {
     const logsToSend = [...this.buffer];
     this.buffer = [];
 
-    // Send logs
-    await this.sendLogs(logsToSend);
+    const send = this.sendLogs(logsToSend);
+    this.pendingSends.add(send);
+    try {
+      await send;
+    } finally {
+      this.pendingSends.delete(send);
+    }
   };
 
   private sendLogs = async (logs: any[]): Promise<void> => {

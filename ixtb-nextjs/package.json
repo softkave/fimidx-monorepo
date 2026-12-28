@@ -94,6 +94,7 @@
     "env-cmd": "^10.1.0",
     "eslint": "9.27.0",
     "eslint-config-next": "15.4.0-canary.51",
+    "jsdom": "^31.3.0",
     "proper-lockfile": "^4.1.2",
     "react-email": "4.0.1",
     "tailwindcss": "^4",

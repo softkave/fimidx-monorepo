@@ -77,7 +77,7 @@ export function CallbackDetail(props: ICallbackDetailProps) {
 
         <TabsContent value={kCallbackTabs.edit} className="pt-4">
           <CallbackForm
-            key={`${callback.id}-${String(callback.updatedAt)}`}
+            key={callback.id}
             orgId={orgId}
             projectId={projectId}
             callback={callback}

@@ -1,10 +1,7 @@
 "use client";
 
 import { kApiCallbackKeys } from "@/src/lib/clientApi/apikeys";
-import {
-  addCallback,
-  updateCallback,
-} from "@/src/lib/clientApi/callback";
+import { addCallback, updateCallback } from "@/src/lib/clientApi/callback";
 import { kClientPaths } from "@/src/lib/clientHelpers/clientPaths";
 import { useRouter } from "@/src/lib/clientHooks/useRouter";
 import {
@@ -28,6 +25,13 @@ import {
   FormLabel,
   FormMessage,
 } from "../ui/form";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "../ui/dialog";
 import { Input } from "../ui/input";
 import {
   Select,
@@ -124,8 +128,120 @@ export interface ICallbackFormProps {
 
 export function CallbackForm(props: ICallbackFormProps) {
   const { orgId, projectId, callback, onSubmitComplete } = props;
-  const isEdit = Boolean(callback);
   const router = useRouter();
+  // Keep the one-time response above the form, which resets on SWR refresh.
+  const [pending, setPending] = useState<ICallback>();
+  const [revealed, setRevealed] = useState(false);
+
+  const [finishing, setFinishing] = useState(false);
+
+  async function finish(saved: ICallback) {
+    setFinishing(true);
+    setPending(undefined);
+    setRevealed(false);
+    const publicCallback = { ...saved };
+    delete publicCallback.signingSecret;
+    try {
+      await revalidateCallbacks();
+    } catch {
+      toast.error(
+        "Callback saved. Refresh the page to see the latest changes."
+      );
+    }
+    setFinishing(false);
+    onSubmitComplete?.(publicCallback);
+    if (!callback) {
+      router.push(
+        kClientPaths.app.org.project.callbacks.single(
+          orgId,
+          projectId,
+          saved.id
+        )
+      );
+    }
+  }
+
+  if (finishing) return <p role="status">Refreshing callbacks…</p>;
+
+  const secret = pending?.signingSecret;
+  if (pending && secret) {
+    return (
+      <Dialog open>
+        <DialogContent showCloseButton={false}>
+          <DialogHeader>
+            <DialogTitle>Save your callback signing secret</DialogTitle>
+            <DialogDescription>
+              Store this secret securely and configure your receiver to verify
+              callback signatures. Once you continue, you’ll need to rotate the
+              secret to get a new one.
+            </DialogDescription>
+          </DialogHeader>
+          {revealed && (
+            <code className="break-all select-all rounded bg-muted p-3">
+              {secret}
+            </code>
+          )}
+          <div className="flex gap-2">
+            <Button variant="outline" onClick={() => setRevealed(!revealed)}>
+              {revealed ? "Hide" : "Reveal"}
+            </Button>
+            <Button
+              variant="outline"
+              onClick={async () => {
+                try {
+                  await navigator.clipboard.writeText(secret);
+                  toast.success("Signing secret copied");
+                } catch {
+                  setRevealed(true);
+                  toast.error(
+                    "Copy failed. Select the secret and copy it manually."
+                  );
+                }
+              }}
+            >
+              Copy secret
+            </Button>
+          </div>
+          <Button onClick={() => finish(pending)}>I’ve saved the secret</Button>
+        </DialogContent>
+      </Dialog>
+    );
+  }
+
+  return (
+    <CallbackFields
+      key={String(callback?.updatedAt)}
+      projectId={projectId}
+      callback={callback}
+      onSaved={async (saved) => {
+        if (saved.signingSecret) setPending(saved);
+        else await finish(saved);
+      }}
+    />
+  );
+}
+
+async function revalidateCallbacks() {
+  await mutate(
+    (key) =>
+      Array.isArray(key) &&
+      typeof key[0] === "string" &&
+      key[0].startsWith(kApiCallbackKeys.getCallbacks()),
+    undefined,
+    { revalidate: true }
+  );
+}
+
+function CallbackFields({
+  projectId,
+  callback,
+  onSaved,
+}: {
+  projectId: string;
+  callback?: ICallback;
+  onSaved: (saved: ICallback) => Promise<void>;
+}) {
+  const isEdit = Boolean(callback);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const form = useForm<CallbackFormValues>({
@@ -148,17 +264,6 @@ export function CallbackForm(props: ICallbackFormProps) {
   });
 
   const scheduleMode = form.watch("scheduleMode");
-
-  const revalidateCallbacks = useCallback(async () => {
-    await mutate(
-      (key) =>
-        Array.isArray(key) &&
-        typeof key[0] === "string" &&
-        key[0].startsWith(kApiCallbackKeys.getCallbacks()),
-      undefined,
-      { revalidate: true }
-    );
-  }, []);
 
   const onSubmit = useCallback(
     async (values: CallbackFormValues) => {
@@ -183,7 +288,7 @@ export function CallbackForm(props: ICallbackFormProps) {
               };
 
         if (isEdit && callback) {
-          await updateCallback(callback.id, {
+          const result = await updateCallback(callback.id, {
             query: {
               projectId,
               id: { eq: callback.id },
@@ -200,8 +305,7 @@ export function CallbackForm(props: ICallbackFormProps) {
             },
           });
           toast.success("Callback updated");
-          await revalidateCallbacks();
-          onSubmitComplete?.(callback);
+          await onSaved(result.callback ?? callback);
         } else {
           const result = await addCallback({
             projectId,
@@ -216,15 +320,7 @@ export function CallbackForm(props: ICallbackFormProps) {
             intervalMs: schedule.intervalMs ?? undefined,
           });
           toast.success("Callback created");
-          await revalidateCallbacks();
-          onSubmitComplete?.(result.callback);
-          router.push(
-            kClientPaths.app.org.project.callbacks.single(
-              orgId,
-              projectId,
-              result.callback.id
-            )
-          );
+          await onSaved(result.callback);
         }
       } catch {
         toast.error(
@@ -234,15 +330,7 @@ export function CallbackForm(props: ICallbackFormProps) {
         setIsSubmitting(false);
       }
     },
-    [
-      callback,
-      isEdit,
-      onSubmitComplete,
-      orgId,
-      projectId,
-      revalidateCallbacks,
-      router,
-    ]
+    [callback, isEdit, onSaved, projectId]
   );
 
   return (

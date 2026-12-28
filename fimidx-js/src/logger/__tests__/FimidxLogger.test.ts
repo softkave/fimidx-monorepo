@@ -35,6 +35,62 @@ describe('FimidxLogger', () => {
     vi.useRealTimers();
   });
 
+  it.each(['flush', 'close'] as const)(
+    '%s waits for overlapping timer and size batches including retries',
+    async method => {
+      const logger = new FimidxLogger({
+        projectId: 'project',
+        clientToken: 'token',
+        maxBufferSize: 2,
+        bufferTimeout: 100,
+        retryDelay: 500,
+      });
+      let release!: () => void;
+      mockLogsEndpoints.ingestLogs
+        .mockRejectedValueOnce(new Error('offline'))
+        .mockReturnValueOnce(new Promise<void>(resolve => (release = resolve)));
+      logger.log({id: 1});
+      await vi.advanceTimersByTimeAsync(100);
+      logger.logList([{id: 2}, {id: 3}]);
+      const finished = vi.fn();
+      const drain = logger[method]().then(finished);
+      await vi.advanceTimersByTimeAsync(500);
+      expect(finished).not.toHaveBeenCalled();
+      release();
+      await drain;
+      expect(
+        mockLogsEndpoints.ingestLogs.mock.calls.map(
+          ([args]: [{logs: unknown[]}]) => args.logs,
+        ),
+      ).toEqual([[{id: 1}], [{id: 2}, {id: 3}], [{id: 1}]]);
+    },
+  );
+
+  it('keeps Error details and redacts after merging metadata', async () => {
+    const logger = new FimidxLogger({
+      projectId: 'project',
+      clientToken: 'token',
+      metadata: {env: 'dev', message: 'fallback'},
+      redactFields: ['token'],
+    });
+    const error = Object.assign(new TypeError('oops'), {token: 'private'});
+    logger.logList([error, {message: 'plain'}]);
+    await logger.flush();
+    expect(mockLogsEndpoints.ingestLogs).toHaveBeenCalledWith({
+      projectId: 'project',
+      logs: [
+        {
+          env: 'dev',
+          name: 'TypeError',
+          message: 'oops',
+          stack: error.stack,
+          token: '[redacted]',
+        },
+        {env: 'dev', message: 'plain'},
+      ],
+    });
+  });
+
   describe('constructor', () => {
     it('should create logger with required parameters', () => {
       const logger = new FimidxLogger({
